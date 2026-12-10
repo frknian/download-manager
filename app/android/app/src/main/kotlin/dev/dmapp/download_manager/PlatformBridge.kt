@@ -9,8 +9,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.net.Uri
 import android.provider.MediaStore
+import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
+import android.webkit.WebStorage
+import androidx.core.content.FileProvider
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -66,6 +70,15 @@ class PlatformBridge(
                 result.success(null)
             }
             "publishToDownloads" -> publishToDownloads(call, result)
+            "getCookies" -> result.success(
+                CookieManager.getInstance().getCookie(call.argument<String>("url")),
+            )
+            "clearBrowserData" -> clearBrowserData(call, result)
+            "shareText" -> shareText(call, result)
+            "shareFile" -> openOrShare(call, result, share = true)
+            "openFile" -> openOrShare(call, result, share = false)
+            "deleteContent" -> deleteContent(call, result)
+            "contentExists" -> result.success(contentExists(call.argument<String>("uri")))
             else -> result.notImplemented()
         }
     }
@@ -163,6 +176,96 @@ class PlatformBridge(
         }
         source.delete()
         return uri.toString()
+    }
+
+    /** Tarayıcının çerezlerini ve/veya site depolamasını siler. */
+    private fun clearBrowserData(call: MethodCall, result: MethodChannel.Result) {
+        if (call.argument<Boolean>("storage") == true) WebStorage.getInstance().deleteAllData()
+        if (call.argument<Boolean>("cookies") != true) {
+            result.success(null)
+            return
+        }
+        val cookies = CookieManager.getInstance()
+        cookies.removeAllCookies {
+            cookies.flush()
+            result.success(null)
+        }
+    }
+
+    private fun shareText(call: MethodCall, result: MethodChannel.Result) {
+        val intent = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, call.argument<String>("text"))
+            .putExtra(Intent.EXTRA_SUBJECT, call.argument<String>("subject"))
+        startChooser(intent, result)
+    }
+
+    /** `uri` (MediaStore) veya uygulama klasöründeki `path` için paylaş/aç. */
+    private fun openOrShare(call: MethodCall, result: MethodChannel.Result, share: Boolean) {
+        val uri = resolveUri(call.argument<String>("uri"), call.argument<String>("path"))
+        if (uri == null) {
+            result.error("not_found", "Dosya bulunamadı", null)
+            return
+        }
+        val mime = call.argument<String>("mime")
+            ?: context.contentResolver.getType(uri)
+            ?: "application/octet-stream"
+        val intent = if (share) {
+            Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+        } else {
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+        }
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startChooser(intent, result)
+    }
+
+    private fun resolveUri(uri: String?, path: String?): Uri? {
+        if (uri != null) return Uri.parse(uri)
+        if (path == null) return null
+        val file = File(path)
+        if (!file.exists()) return null
+        return FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    }
+
+    private fun startChooser(intent: Intent, result: MethodChannel.Result) {
+        val chooser = Intent.createChooser(intent, null)
+        val current = activity
+        try {
+            if (current != null) {
+                current.startActivity(chooser)
+            } else {
+                context.startActivity(chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("no_app", e.message, null)
+        }
+    }
+
+    /** Uygulamanın İndirilenler'e eklediği dosyayı siler; kendi kaydı olduğu için izin gerekmez. */
+    private fun deleteContent(call: MethodCall, result: MethodChannel.Result) {
+        val uri = call.argument<String>("uri")?.let(Uri::parse)
+        if (uri == null) {
+            result.success(false)
+            return
+        }
+        ioExecutor.execute {
+            val deleted = try {
+                context.contentResolver.delete(uri, null, null) > 0
+            } catch (e: Exception) {
+                false
+            }
+            mainHandler.post { result.success(deleted) }
+        }
+    }
+
+    private fun contentExists(uri: String?): Boolean {
+        if (uri == null) return false
+        return try {
+            context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.use { true } ?: false
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private companion object {

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
@@ -12,6 +11,7 @@ import 'file_name.dart';
 import 'file_ops.dart';
 import 'hash_verify.dart';
 import 'media.dart';
+import 'media_engine.dart';
 import 'metadata_store.dart';
 import 'models.dart';
 import 'probe.dart';
@@ -292,38 +292,29 @@ class DownloadTask {
     await Directory(request.directory).create(recursive: true);
     await Directory(_mediaTempDir).create(recursive: true);
 
-    final Process process;
-    try {
-      process = await Process.start(
-        tools.ytDlp!,
-        buildMediaDownloadArgs(
-          url: request.url,
-          options: options,
-          homeDir: request.directory,
-          tempDir: _mediaTempDir,
-          ffmpeg: tools.ffmpeg,
-          proxy: tuning.proxy,
-          maxBytesPerSecond: tuning.maxBytesPerSecond,
-          connectionTimeoutSeconds: tuning.connectionTimeout.inSeconds,
-          retries: tuning.retry.maxAttempts,
-        ),
-        environment: mediaProcessEnvironment,
-      );
-    } on ProcessException catch (e) {
-      throw MediaToolMissingException('yt-dlp çalıştırılamadı: ${e.message}');
-    }
+    final process = await mediaEngine.start(
+      tools.ytDlp!,
+      buildMediaDownloadArgs(
+        url: request.url,
+        options: options,
+        homeDir: request.directory,
+        tempDir: _mediaTempDir,
+        ffmpeg: tools.ffmpeg,
+        proxy: tuning.proxy,
+        maxBytesPerSecond: tuning.maxBytesPerSecond,
+        connectionTimeoutSeconds: tuning.connectionTimeout.inSeconds,
+        retries: tuning.retry.maxAttempts,
+      ),
+    );
 
-    unawaited(_stopSignal.future.then((_) => stopMediaProcess(process)));
+    unawaited(_stopSignal.future.then((_) => process.stop()));
 
     // Video ve ses ayrı akış olarak iner: biten akışlar toplama eklenir.
     var finishedBytes = 0;
     var currentBytes = 0;
     var currentTotal = 0;
     String? path;
-    final stdoutDone = process.stdout
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .transform(const LineSplitter())
-        .forEach((line) {
+    final stdoutDone = process.lines.forEach((line) {
       switch (parseMediaLine(line)) {
         case MediaTitleEvent(:final title):
           _emit(_progress.copyWith(fileName: title));
@@ -360,17 +351,14 @@ class DownloadTask {
           break;
       }
     });
-    final stderrBuffer = StringBuffer();
-    final stderrDone = process.stderr
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .forEach(stderrBuffer.write);
-    final exitCode = await process.exitCode;
-    await Future.wait([stdoutDone, stderrDone]);
+    final outcome = await process.done;
+    await stdoutDone;
+    final exitCode = outcome.exitCode;
 
     if (_stopSignal.isCompleted) throw const _StopSignal();
     if (exitCode != 0) {
       await _deleteEmptyMediaTemp();
-      throw classifyMediaError(stderrBuffer.toString(), exitCode);
+      throw classifyMediaError(outcome.stderr, exitCode);
     }
     final file = path;
     if (file == null) {

@@ -28,7 +28,8 @@ class _RecordingController extends AppController {
   bool webPage = false;
 
   @override
-  Future<MediaInfo> probeVideo(Uri url) async => videoInfo;
+  Future<MediaInfo> probeVideo(Uri url, {String? cookiesFile}) async =>
+      videoInfo;
 
   @override
   Future<bool> isWebPage(Uri url) async => webPage;

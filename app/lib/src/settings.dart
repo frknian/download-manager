@@ -3,6 +3,21 @@ import 'dart:io';
 
 import 'package:dm_core/dm_core.dart';
 
+/// Tarayıcının adres çubuğuna yazılan aramaları gönderdiği motor.
+enum SearchEngine {
+  duckDuckGo('DuckDuckGo', 'https://duckduckgo.com/?q='),
+  google('Google', 'https://www.google.com/search?q='),
+  bing('Bing', 'https://www.bing.com/search?q='),
+  startpage('Startpage', 'https://www.startpage.com/do/search?q=');
+
+  const SearchEngine(this.label, this.queryPrefix);
+  final String label;
+  final String queryPrefix;
+
+  Uri search(String query) =>
+      Uri.parse('$queryPrefix${Uri.encodeQueryComponent(query)}');
+}
+
 /// Uygulama ayarları; JSON olarak uygulama destek klasöründe durur.
 class AppSettings {
   AppSettings({
@@ -22,6 +37,12 @@ class AppSettings {
     this.torrentPortForwarding = false,
     this.mediaFormat = MediaFormat.mp4,
     this.mediaMaxHeight,
+    this.searchEngine = SearchEngine.duckDuckGo,
+    this.saveHistory = true,
+    this.blockThirdPartyCookies = true,
+    this.askBeforeDownload = true,
+    this.clipboardSuggest = true,
+    this.useBrowserCookies = true,
   });
 
   factory AppSettings.fromJson(
@@ -60,6 +81,14 @@ class AppSettings {
       torrentListenPort: _clamp(json['torrentListenPort'], 0, 65535, 0),
       torrentDht: json['torrentDht'] as bool? ?? true,
       torrentPortForwarding: json['torrentPortForwarding'] as bool? ?? false,
+      searchEngine:
+          SearchEngine.values.asNameMap()[json['searchEngine']] ??
+          SearchEngine.duckDuckGo,
+      saveHistory: json['saveHistory'] as bool? ?? true,
+      blockThirdPartyCookies: json['blockThirdPartyCookies'] as bool? ?? true,
+      askBeforeDownload: json['askBeforeDownload'] as bool? ?? true,
+      clipboardSuggest: json['clipboardSuggest'] as bool? ?? true,
+      useBrowserCookies: json['useBrowserCookies'] as bool? ?? true,
       proxy: switch (json['proxy']) {
         final String value when isValidProxy(value) => value,
         _ => null,
@@ -98,6 +127,21 @@ class AppSettings {
   /// En yüksek video yüksekliği; null en iyi kalite.
   int? mediaMaxHeight;
 
+  /// Tarayıcı ayarları (yalnızca Android).
+  SearchEngine searchEngine;
+  bool saveHistory;
+  bool blockThirdPartyCookies;
+
+  /// Tarayıcıda dosya bağlantısına dokununca önce seçenekler gösterilsin mi?
+  bool askBeforeDownload;
+
+  /// İndirme eklerken panodaki bağlantı önerilsin mi?
+  bool clipboardSuggest;
+
+  /// Tarayıcıdan eklenen indirmeler tarayıcının oturum çerezleriyle yapılsın mı?
+  /// Oturum gerektiren sitelerde (ör. Instagram hikayeleri) gereklidir.
+  bool useBrowserCookies;
+
   MediaOptions get mediaOptions =>
       MediaOptions(format: mediaFormat, maxHeight: mediaMaxHeight);
 
@@ -133,6 +177,12 @@ class AppSettings {
     'torrentListenPort': torrentListenPort,
     'torrentDht': torrentDht,
     'torrentPortForwarding': torrentPortForwarding,
+    'searchEngine': searchEngine.name,
+    'saveHistory': saveHistory,
+    'blockThirdPartyCookies': blockThirdPartyCookies,
+    'askBeforeDownload': askBeforeDownload,
+    'clipboardSuggest': clipboardSuggest,
+    'useBrowserCookies': useBrowserCookies,
   };
 
   static int _clamp(Object? value, int low, int high, int fallback) =>

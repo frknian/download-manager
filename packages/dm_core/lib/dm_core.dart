@@ -9,11 +9,19 @@ export 'src/exceptions.dart';
 export 'src/file_name.dart' show sanitizeFileName;
 export 'src/file_ops.dart' show retryFileOperation;
 export 'src/hash_verify.dart' show isValidSha256, normalizeSha256, sha256OfFile;
+export 'src/media_engine.dart'
+    show
+        MediaEngine,
+        MediaProcess,
+        MediaRunResult,
+        ProcessMediaEngine,
+        mediaEngine;
 export 'src/media.dart'
     show
         MediaEntry,
         MediaFormat,
         MediaInfo,
+        MediaItem,
         MediaOptions,
         MediaQuality,
         MediaToolPaths,
@@ -22,6 +30,7 @@ export 'src/media.dart'
         locateMediaTools,
         mediaInstallHint,
         mediaToolVersion,
+        netscapeCookies,
         probeMedia;
 export 'src/metadata_store.dart'
     show

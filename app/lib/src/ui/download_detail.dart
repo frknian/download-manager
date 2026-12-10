@@ -82,6 +82,28 @@ class DownloadDetail extends StatelessWidget {
           ),
         if (p.sha256 != null) _Field('SHA-256', p.sha256!, copyable: true),
         if (p.error != null) _Field('Hata', errorMessage(p.error!)),
+        if (controller.hasLocalFile(task) && !AppController.isDesktop)
+          Wrap(
+            spacing: 8,
+            children: [
+              if (controller.isPlayable(task))
+                FilledButton.icon(
+                  onPressed: () => unawaited(openPlayer(context, task)),
+                  icon: const Icon(Icons.play_arrow),
+                  label: const Text('Oynat'),
+                ),
+              OutlinedButton.icon(
+                onPressed: () => unawaited(controller.openDownload(task)),
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Aç'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => unawaited(controller.shareDownload(task)),
+                icon: const Icon(Icons.share_outlined),
+                label: const Text('Paylaş'),
+              ),
+            ],
+          ),
         if (p.state == DownloadState.completed &&
             p.filePath != null &&
             AppController.isDesktop &&

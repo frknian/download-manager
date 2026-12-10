@@ -53,9 +53,11 @@ class DownloadQueue {
     _pump();
   }
 
-  /// Yeni indirme ekler; sıra gelince otomatik başlar.
-  DownloadTask add(DownloadRequest request) {
+  /// Yeni indirme ekler; sıra gelince otomatik başlar. [paused] ise listeye
+  /// duraklatılmış olarak eklenir ve kullanıcı sürdürünce başlar.
+  DownloadTask add(DownloadRequest request, {bool paused = false}) {
     final task = DownloadTask(request, tuning: tuning);
+    if (paused) unawaited(task.pause());
     _attach(task);
     _pump();
     _notify();

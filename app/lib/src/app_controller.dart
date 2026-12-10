@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dm_core/dm_core.dart';
@@ -18,7 +19,8 @@ class AppController extends ChangeNotifier {
     required this.queue,
     required this.bridge,
     required this.settingsFile,
-  }) {
+    Map<String, String> published = const {},
+  }) : _published = {...published} {
     _subscriptions
       ..add(queue.changes.listen((_) => _onQueueChanged()))
       ..add(bridge.sharedUrls.listen(_onSharedUrl))
@@ -47,6 +49,9 @@ class AppController extends ChangeNotifier {
       queue: queue,
       bridge: PlatformBridge(),
       settingsFile: settingsFile,
+      published: await _loadPublished(
+        File(p.join(support.path, 'published.json')),
+      ),
     );
     await controller._initialize();
     return controller;
@@ -65,6 +70,9 @@ class AppController extends ChangeNotifier {
   final DownloadQueue queue;
   final PlatformBridge bridge;
   final File settingsFile;
+
+  /// Android: görev kimliği → İndirilenler'deki kopyanın content:// adresi.
+  final Map<String, String> _published;
 
   final List<StreamSubscription<Object?>> _subscriptions = [];
   final Set<String> _publishAttempted = {};
@@ -102,6 +110,13 @@ class AppController extends ChangeNotifier {
     _publishError = null;
     notifyListeners();
   }
+
+  final StreamController<Uri> _browserRequests = StreamController.broadcast();
+
+  /// Uygulama içi tarayıcıda açılması istenen adresler (ör. Instagram girişi).
+  Stream<Uri> get browserRequests => _browserRequests.stream;
+
+  void openInBrowser(Uri url) => _browserRequests.add(url);
 
   /// Paylaşımla gelen adres; UI onay penceresi açmak için dinler.
   Stream<String> get incomingUrls => _incomingUrls.stream;
@@ -173,11 +188,33 @@ class AppController extends ChangeNotifier {
     media ??= isMediaSupported && isLikelyMediaUrl(url)
         ? settings.mediaOptions
         : null;
+    return _add(
+      url,
+      fileName: fileName,
+      expectedSha256: expectedSha256,
+      headers: headers,
+      media: media,
+    );
+  }
+
+  void _askNotificationOnce() {
     if (!_notificationAsked) {
       _notificationAsked = true;
       unawaited(bridge.requestNotificationPermission());
     }
+  }
+
+  DownloadTask _add(
+    Uri url, {
+    String? fileName,
+    String? expectedSha256,
+    Map<String, String> headers = const {},
+    MediaOptions? media,
+    bool paused = false,
+  }) {
+    _askNotificationOnce();
     return queue.add(
+      paused: paused,
       DownloadRequest(
         url: url,
         directory: settings.downloadDirectory,
@@ -308,7 +345,7 @@ class AppController extends ChangeNotifier {
       if (Directory(path).existsSync()) {
         unawaited(_publishFolder(path));
       } else if (File(path).existsSync()) {
-        unawaited(_publish(path, name));
+        unawaited(_publish(path, name, taskId: task.id));
       }
     }
   }
@@ -326,9 +363,13 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> _publish(String path, String name) async {
+  Future<bool> _publish(String path, String name, {String? taskId}) async {
     try {
-      await bridge.publishToDownloads(path, name);
+      final uri = await bridge.publishToDownloads(path, name);
+      if (taskId != null && uri != null) {
+        _published[taskId] = uri;
+        unawaited(_savePublished());
+      }
       notifyListeners();
       return true;
     } on PlatformException catch (e) {
@@ -356,11 +397,12 @@ class AppController extends ChangeNotifier {
   }
 
   /// Tek bir videonun bilgisini ve gerçek kalitelerini sorgular.
-  Future<MediaInfo> probeVideo(Uri url) => probeMedia(
+  Future<MediaInfo> probeVideo(Uri url, {String? cookiesFile}) => probeMedia(
     url,
     locateMediaTools(),
     wholePlaylist: false,
     proxy: settings.proxy,
+    cookiesFile: cookiesFile,
     timeout: const Duration(seconds: 60),
   );
 
@@ -392,6 +434,263 @@ class AppController extends ChangeNotifier {
     return info.entries.length;
   }
 
+  File get _publishedFile =>
+      File(p.join(settingsFile.parent.path, 'published.json'));
+
+  static Future<Map<String, String>> _loadPublished(File file) async {
+    try {
+      if (!await file.exists()) return {};
+      final json = jsonDecode(await file.readAsString());
+      if (json is! Map<String, dynamic>) return {};
+      return {
+        for (final e in json.entries)
+          if (e.value is String) e.key: e.value as String,
+      };
+    } on FormatException {
+      return {};
+    } on FileSystemException {
+      return {};
+    }
+  }
+
+  Future<void> _savePublished() async {
+    // Listede olmayan görevlerin kayıtları taşınmaz.
+    final ids = tasks.map((t) => t.id).toSet();
+    _published.removeWhere((id, _) => !ids.contains(id));
+    try {
+      await _publishedFile.writeAsString(jsonEncode(_published), flush: true);
+    } on FileSystemException catch (e) {
+      debugPrint('published.json yazılamadı: ${e.message}');
+    }
+  }
+
+  /// Android'de İndirilenler'e taşınan dosyanın content:// adresi.
+  String? contentUriOf(DownloadTask task) => _published[task.id];
+
+  /// Tamamlanan dosya hâlâ açılabilir mi (uygulama klasöründe veya İndirilenler'de)?
+  bool hasLocalFile(DownloadTask task) {
+    if (task.state != DownloadState.completed) return false;
+    if (_published.containsKey(task.id)) return true;
+    final path = task.current.filePath;
+    return path != null && File(path).existsSync();
+  }
+
+  /// Dosyanın türü: yerleşik oynatıcı ve paylaşım için.
+  static String? mimeTypeOf(String? name) {
+    if (name == null) return null;
+    final ext = p.extension(name).toLowerCase().replaceFirst('.', '');
+    return switch (ext) {
+      'mp4' || 'm4v' => 'video/mp4',
+      'webm' => 'video/webm',
+      'mkv' => 'video/x-matroska',
+      'mov' => 'video/quicktime',
+      '3gp' => 'video/3gpp',
+      'mp3' => 'audio/mpeg',
+      'm4a' || 'aac' => 'audio/mp4',
+      'ogg' || 'opus' => 'audio/ogg',
+      'flac' => 'audio/flac',
+      'wav' => 'audio/wav',
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      'gif' => 'image/gif',
+      'pdf' => 'application/pdf',
+      'apk' => 'application/vnd.android.package-archive',
+      'zip' => 'application/zip',
+      _ => null,
+    };
+  }
+
+  /// Yerleşik oynatıcıyla açılabilir mi? video_player'ın Windows ve Linux desteği yok.
+  bool isPlayable(DownloadTask task) {
+    if (!(Platform.isAndroid || Platform.isMacOS)) return false;
+    final mime = mimeTypeOf(task.current.fileName ?? task.current.filePath);
+    return hasLocalFile(task) &&
+        mime != null &&
+        (mime.startsWith('video/') || mime.startsWith('audio/'));
+  }
+
+  Future<void> shareDownload(DownloadTask task) async {
+    if (task.state == DownloadState.completed && hasLocalFile(task)) {
+      await bridge.shareFile(
+        contentUri: contentUriOf(task),
+        path: task.current.filePath,
+        mime: mimeTypeOf(task.current.fileName),
+      );
+    } else {
+      await bridge.shareText(task.request.url.toString());
+    }
+  }
+
+  Future<void> openDownload(DownloadTask task) async {
+    if (isDesktop) {
+      final path = task.current.filePath;
+      if (path == null) return;
+      final command = Platform.isMacOS
+          ? 'open'
+          : Platform.isWindows
+          ? 'explorer'
+          : 'xdg-open';
+      await Process.run(command, [path]);
+      return;
+    }
+    await bridge.openFile(
+      contentUri: contentUriOf(task),
+      path: task.current.filePath,
+      mime: mimeTypeOf(task.current.fileName),
+    );
+  }
+
+  /// Görevi her durumda kaldırır: sürüyorsa iptal eder, [deleteFile] ise İndirilenler'deki
+  /// kopya dahil dosyayı da siler.
+  Future<void> deleteDownload(
+    DownloadTask task, {
+    bool deleteFile = false,
+  }) async {
+    if (!task.state.isTerminal) await queue.cancel(task);
+    final uri = _published.remove(task.id);
+    if (deleteFile && uri != null) await bridge.deleteContent(uri);
+    await queue.remove(task, deleteFile: deleteFile);
+    unawaited(_savePublished());
+  }
+
+  /// Tamamlanan, iptal edilen ve başarısız görevleri listeden kaldırır; dosyalar kalır.
+  Future<int> clearFinished({bool includeFailed = false}) async {
+    final finished = tasks
+        .where(
+          (t) =>
+              t.state == DownloadState.completed ||
+              t.state == DownloadState.canceled ||
+              (includeFailed && t.state == DownloadState.failed),
+        )
+        .toList();
+    for (final task in finished) {
+      _published.remove(task.id);
+      await queue.remove(task);
+    }
+    unawaited(_savePublished());
+    return finished.length;
+  }
+
+  Directory get _cookieDir =>
+      Directory(p.join(settingsFile.parent.path, 'cookies'));
+
+  /// Tarayıcının [page] için tuttuğu çerezleri yt-dlp'nin okuyacağı dosyaya yazar.
+  /// Ayar kapalıysa veya çerez yoksa null. Dosya uygulamanın özel klasöründedir.
+  Future<String?> cookiesFileFor(Uri page) async {
+    if (!settings.useBrowserCookies) return null;
+    final header = await bridge.cookiesFor(page);
+    if (header == null) return null;
+    final host = page.host.toLowerCase().replaceFirst(
+      RegExp(r'^(www|m)\.'),
+      '',
+    );
+    await _cookieDir.create(recursive: true);
+    final file = File(p.join(_cookieDir.path, '${sanitizeFileName(host)}.txt'));
+    await file.writeAsString(netscapeCookies(page.host, header), flush: true);
+    return file.path;
+  }
+
+  /// Gizlilik: video indirmeleri için yazılan çerez dosyalarını siler.
+  Future<void> deleteCookieFiles() async {
+    try {
+      if (await _cookieDir.exists()) await _cookieDir.delete(recursive: true);
+    } on FileSystemException catch (e) {
+      debugPrint('Çerez dosyaları silinemedi: ${e.message}');
+    }
+  }
+
+  /// Tarayıcıdan gelen indirme. Dosyalar sayfanın adresi (Referer) ve oturum çerezleriyle,
+  /// videolar çerez dosyasıyla indirilir. [paused] ise listeye eklenir, başlamaz.
+  Future<DownloadTask> addFromBrowser(
+    Uri url, {
+    Uri? page,
+    MediaOptions? media,
+    String? fileName,
+    String? userAgent,
+    bool paused = false,
+  }) async {
+    validateDownloadUri(url);
+    if (media != null) {
+      final cookies = await cookiesFileFor(page ?? url);
+      media = cookies == null ? media : media.copyWith(cookiesFile: cookies);
+    }
+    final headers = <String, String>{
+      if (page != null) 'Referer': page.toString(),
+      'User-Agent': ?userAgent,
+    };
+    if (media == null && settings.useBrowserCookies) {
+      final cookie = await bridge.cookiesFor(url);
+      if (cookie != null) headers['Cookie'] = cookie;
+    }
+    return _add(
+      url,
+      fileName: fileName,
+      headers: headers,
+      media: media,
+      paused: paused,
+    );
+  }
+
+  /// Instagram hikayelerini kullanıcının tarayıcıdaki oturumuyla listeler.
+  Future<MediaInfo> probeStories(String username) async {
+    final url = instagramStoriesUrl(username);
+    final cookies = await cookiesFileFor(url);
+    if (cookies == null) {
+      throw const MediaDownloadException(instagramLoginMessage);
+    }
+    return probeMedia(
+      url,
+      locateMediaTools(),
+      proxy: settings.proxy,
+      cookiesFile: cookies,
+      timeout: const Duration(seconds: 90),
+    );
+  }
+
+  /// Seçilen hikaye öğelerini indirme listesine ekler. Videolar yt-dlp ile sırası
+  /// verilerek, görüntüler doğrudan dosya olarak iner.
+  Future<int> addStories(String username, List<MediaItem> items) async {
+    final url = instagramStoriesUrl(username);
+    final cookies = await cookiesFileFor(url);
+    final folder = p.join(
+      settings.downloadDirectory,
+      sanitizeFileName('Instagram - $username'),
+    );
+    var added = 0;
+    for (final item in items) {
+      if (item.isVideo) {
+        queue.add(
+          DownloadRequest(
+            url: url,
+            directory: folder,
+            segments: settings.segments,
+            media: MediaOptions(cookiesFile: cookies, playlistItem: item.index),
+          ),
+        );
+      } else if (item.imageUrl case final image?) {
+        final imageUri = Uri.parse(image);
+        final ext = p.extension(imageUri.path).isEmpty
+            ? '.jpg'
+            : p.extension(imageUri.path);
+        queue.add(
+          DownloadRequest(
+            url: imageUri,
+            directory: folder,
+            fileName: sanitizeFileName('${username}_${item.id}$ext'),
+            segments: 1,
+            headers: {'Referer': 'https://www.instagram.com/'},
+          ),
+        );
+      } else {
+        continue;
+      }
+      added++;
+    }
+    _askNotificationOnce();
+    return added;
+  }
+
   /// Seçilen `.torrent` dosyasını uygulama klasörüne kopyalar: kaynak silinse veya
   /// geçici olsa da indirme uygulama yeniden açıldığında sürebilir.
   Future<Uri> importTorrentFile(String path) async {
@@ -417,6 +716,35 @@ class AppController extends ChangeNotifier {
       unawaited(subscription.cancel());
     }
     unawaited(_incomingUrls.close());
+    unawaited(_browserRequests.close());
     super.dispose();
   }
+}
+
+/// Instagram oturumu tarayıcıda açılmamışsa gösterilir.
+const String instagramLoginMessage =
+    'Hikayeleri görmek için önce uygulamanın tarayıcısında Instagram\'a '
+    'giriş yapın.';
+
+/// Kullanıcı adı, profil veya hikaye adresinden hikaye listesinin adresi.
+Uri instagramStoriesUrl(String input) =>
+    Uri.parse('https://www.instagram.com/stories/${instagramUsername(input)}/');
+
+/// "@ad", "ad", profil veya hikaye bağlantısından kullanıcı adını çıkarır; geçersizse
+/// [FormatException].
+String instagramUsername(String input) {
+  var text = input.trim();
+  final uri = Uri.tryParse(text);
+  if (uri != null && uri.host.toLowerCase().contains('instagram.com')) {
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (segments.isNotEmpty && segments.first == 'stories') {
+      segments.removeAt(0);
+    }
+    text = segments.isEmpty ? '' : segments.first;
+  }
+  text = text.replaceFirst(RegExp(r'^@'), '').toLowerCase();
+  if (!RegExp(r'^[a-z0-9._]{1,30}$').hasMatch(text)) {
+    throw const FormatException('Geçerli bir Instagram kullanıcı adı girin');
+  }
+  return text;
 }

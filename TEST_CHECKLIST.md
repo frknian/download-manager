@@ -89,3 +89,32 @@ CI paketleri açıp uygulamanın başladığını denetler, ama önceden VC++ ku
 - [ ] Windows: ZIP'i ayıklayın, `download_manager.exe` açılsın ve pencere görünsün.
 - [ ] Windows: SmartScreen uyarısını geçin, bir dosya indirin.
 - [ ] Mac: ZIP'i tarayıcıdan indirin, **Yine de Aç** adımıyla uygulama açılsın.
+
+## Android'de video
+
+Android 16 emülatöründe herkese açık örneklerle doğrulandı: TikTok (filigransız 576p), Instagram reel ve X MP4,
+X MP3; dosyalar İndirilenler'e düştü, kalite listesi geldi. Gerçek telefonda denenmedi.
+
+- [ ] Telefonda TikTok, Instagram ve X uygulamasından **Paylaş > İndirme Yöneticisi**: pencere Video kipinde açılmalı, kaliteler gelmeli.
+- [ ] TikTok videosunda köşedeki TikTok filigranı olmamalı.
+- [ ] Ekran kapalıyken uzun bir video inmeye devam etmeli; bildirimde ilerleme görünmeli.
+- [ ] **Ayarlar > Video > Güncelle** yt-dlp sürümünü göstermeli.
+- [ ] Mobil veride ilk açılış: yt-dlp güncellemesi yaklaşık 3 MB indirir.
+
+## Android: tarayıcı, oynatıcı, hikayeler
+
+APK derlendi (debug ve release); bu özellikler emülatörde veya telefonda henüz denenmedi.
+
+- [ ] **Tarayıcı** sekmesi: adres ve arama çalışmalı, geri tuşu önce sayfada geri gitmeli.
+- [ ] Bir `.zip` / `.apk` bağlantısına dokunun: indirme sayfası açılmalı; **İndir** ve **Listeye ekle** (duraklatılmış) çalışmalı.
+- [ ] Bağlantıya ve görsele uzun basın: menü açılmalı, bağlantı sayfayı açmamalı.
+- [ ] YouTube videosunda alttaki indir düğmesi: kaliteler boyutlarıyla gelmeli; MP3 seçilebilmeli.
+- [ ] **Kaydet** ile yer imi eklenmeli; **Kaydedilenler** ve **Geçmiş** listelenmeli, kaydırarak silinmeli, geçmiş "Son 1 saat" ile temizlenmeli.
+- [ ] **Gizli mod**: gezilen sayfalar geçmişe yazılmamalı; mod kapanınca oturumlar kapanmalı.
+- [ ] **Ayarlar > Gizlilik**: geçmiş kaydı kapatılınca kayıt durmalı; çerezleri temizleyince Instagram oturumu kapanmalı.
+- [ ] **Hikayeler**: girişsiz denemede "Giriş yap" düğmesi tarayıcıyı Instagram girişine götürmeli.
+- [ ] Giriş yaptıktan sonra takip edilen bir hesabın hikayeleri küçük resimleriyle listelenmeli; video ve fotoğraf hikayeleri inmeli.
+- [ ] İndirmeler süzgeçleri ve arama doğru sonuç vermeli; **Bitenleri listeden temizle** dosyaları silmemeli.
+- [ ] Biten MP4'te **Oynat**: oynatıcı açılmalı; çift dokunma 10 sn atlamalı, hız ve tam ekran çalışmalı.
+- [ ] **Paylaş** ve **Aç** sistem seçicisini açmalı (İndirilenler'deki dosya ve Android 9'da uygulama klasöründeki dosya).
+- [ ] **Sil > Dosyayı cihazdan da sil**: dosya İndirilenler'den de kalkmalı.

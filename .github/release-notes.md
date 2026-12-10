@@ -14,6 +14,6 @@ Kurulum adımları [README](https://github.com/frknian/indirme-yoneticisi#hızl�
 - Video ve MP3 için `yt-dlp` ve `ffmpeg` ayrıca kurulmalıdır.
 - Netflix, Disney+, Prime Video gibi DRM korumalı platformlar desteklenmez.
 - Telif hakkına ve sitelerin kullanım koşullarına uymak kullanıcının sorumluluğundadır.
-- Bu sürüm Android paketi içermez.
+- Android paketi bu sürümde yok; README'deki adımlarla derlenebilir.
 
 Windows paketi, Microsoft Visual C++ çalışma zamanı dosyalarını (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) içerir.

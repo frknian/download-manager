@@ -29,11 +29,21 @@ android {
         versionName = flutter.versionName
     }
 
+    // youtubedl-android, Python ve ffmpeg'i .so olarak getirir ve diskten çalıştırır;
+    // sıkıştırılmış ve açılmamış yerel kitaplıklarla bulunamazlar.
+    packaging {
+        jniLibs.useLegacyPackaging = true
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }
@@ -46,4 +56,12 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // FileProvider: indirilen dosyayı paylaşma ve başka uygulamada açma.
+    implementation("androidx.core:core:1.13.1")
+    // GPL-3.0: yt-dlp, Python ve ffmpeg'i Android'e getirir (bkz. DECISIONS.md).
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
 }

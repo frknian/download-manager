@@ -58,7 +58,9 @@ class _AddDownloadDialogState extends State<AddDownloadDialog> {
     _updateQualityProbe();
     _updatePageCheck();
     _url.addListener(_detectMedia);
-    if (widget.initialUrl == null) _fillFromClipboard();
+    if (widget.initialUrl == null && settings.clipboardSuggest) {
+      _fillFromClipboard();
+    }
   }
 
   /// Video sitesi bağlantısı yapıştırılınca Video/Ses kipine geçer.

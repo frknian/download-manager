@@ -9,7 +9,173 @@ import 'package:test/test.dart';
 
 import 'support/test_server.dart';
 
+/// Uygulamaya gömülü (Android) motoru taklit eder: süreç başlatmaz, dosyayı kendisi yazar.
+class _BundledEngine extends MediaEngine {
+  final List<List<String>> started = [];
+
+  @override
+  bool get isAvailable => true;
+
+  @override
+  bool get bundled => true;
+
+  @override
+  Future<MediaProcess> start(String ytDlp, List<String> args) async {
+    started.add(args);
+    String pathArg(String prefix) =>
+        args.firstWhere((a) => a.startsWith(prefix)).substring(prefix.length);
+    final file = File(p.join(pathArg('home:'), 'Klip [x].mp4'));
+    await file.writeAsString('veri');
+    return _ListProcess([
+      'DMTITLE Klip',
+      'DM downloading 2 4 NA 1.0 1',
+      'DM finished 4 4 NA NA NA',
+      'DMFILE ${file.path}',
+    ]);
+  }
+
+  @override
+  Future<MediaRunResult> run(
+    String ytDlp,
+    List<String> args, {
+    required Duration timeout,
+  }) async =>
+      const MediaRunResult(exitCode: 0, stdout: '{"title": "Klip"}');
+
+  @override
+  Future<String?> version(String ytDlp) async => '2099.01.01';
+}
+
+class _ListProcess implements MediaProcess {
+  _ListProcess(this._lines);
+  final List<String> _lines;
+
+  @override
+  Stream<String> get lines => Stream.fromIterable(_lines);
+
+  @override
+  Future<MediaRunResult> get done async => const MediaRunResult(exitCode: 0);
+
+  @override
+  Future<void> stop() async {}
+}
+
 void main() {
+  group('gömülü motor', () {
+    test('araç aranmaz, ffmpeg yeri motora bırakılır', () async {
+      final dir = await Directory.systemTemp.createTemp('dm_engine_test');
+      addTearDown(() => dir.delete(recursive: true));
+      final previous = mediaEngine;
+      final engine = _BundledEngine();
+      mediaEngine = engine;
+      addTearDown(() => mediaEngine = previous);
+
+      final tools = locateMediaTools();
+      expect(tools.isComplete, isTrue);
+      expect(tools.ffmpeg, isNull);
+      expect(isMediaSupported, isTrue);
+
+      final result = await DownloadTask(
+        DownloadRequest(
+          url: Uri.parse('https://vm.tiktok.com/ZMabc/'),
+          directory: dir.path,
+          media: const MediaOptions(),
+        ),
+      ).run();
+      expect(result.state, DownloadState.completed);
+      expect(p.basename(result.filePath!), 'Klip [x].mp4');
+      final args = engine.started.single;
+      expect(args, isNot(contains('--ffmpeg-location')));
+      expect(args.sublist(args.length - 2),
+          ['--', 'https://vm.tiktok.com/ZMabc/']);
+
+      final info =
+          await probeMedia(Uri.parse('https://x.com/a/status/1'), tools);
+      expect(info.title, 'Klip');
+    });
+  });
+
+  test('sosyal medya paylaşım kısaltmaları video sayılır', () {
+    for (final url in [
+      'https://vm.tiktok.com/ZMabc/',
+      'https://vt.tiktok.com/ZSabc/',
+      'https://www.instagram.com/reel/abc/?igsh=x',
+      'https://x.com/u/status/1?s=46',
+      'https://mobile.twitter.com/u/status/1',
+    ]) {
+      expect(isLikelyMediaUrl(Uri.parse(url)), isTrue, reason: url);
+    }
+    expect(isLikelyMediaUrl(Uri.parse('https://nottiktok.com/a')), isFalse);
+  });
+
+  test('MP4 indirmesi filigransız biçimi önce ister', () {
+    final args = buildMediaDownloadArgs(
+      url: Uri.parse('https://www.tiktok.com/@a/video/1'),
+      options: const MediaOptions(),
+      homeDir: '/h',
+      tempDir: '/t',
+      ffmpeg: null,
+    );
+    final format = args[args.indexOf('-f') + 1];
+    expect(format, startsWith(noWatermarkFormat));
+    expect(format, endsWith('/bv*+ba/b'));
+  });
+
+  test('çerez dosyası ve liste öğesi yt-dlp argümanlarına geçer', () {
+    final args = buildMediaDownloadArgs(
+      url: Uri.parse('https://www.instagram.com/stories/kullanici/'),
+      options: const MediaOptions(cookiesFile: '/c/ig.txt', playlistItem: 3),
+      homeDir: '/h',
+      tempDir: '/t',
+      ffmpeg: null,
+    );
+    expect(args[args.indexOf('--cookies') + 1], '/c/ig.txt');
+    expect(args[args.indexOf('--playlist-items') + 1], '3');
+    final json =
+        const MediaOptions(cookiesFile: '/c', playlistItem: 2).toJson();
+    final back = MediaOptions.fromJson(json);
+    expect(back.cookiesFile, '/c');
+    expect(back.playlistItem, 2);
+    expect(const MediaOptions().toJson().containsKey('cookiesFile'), isFalse);
+  });
+
+  test('liste öğeleri video ve görüntü olarak ayrılır', () {
+    final video = MediaItem.fromJson(1, {
+      'id': 'a',
+      'title': 'Hikaye',
+      'duration': 5,
+      'thumbnail': 'https://cdn/t.jpg',
+    });
+    expect(video.isVideo, isTrue);
+    expect(video.imageUrl, isNull);
+    final image = MediaItem.fromJson(2, {
+      'id': 'b',
+      'thumbnails': [
+        {'url': 'https://cdn/big.jpg', 'width': 1080},
+        {'url': 'https://cdn/small.jpg', 'width': 320},
+      ],
+    });
+    expect(image.isVideo, isFalse);
+    expect(image.imageUrl, 'https://cdn/big.jpg');
+    expect(image.index, 2);
+  });
+
+  test('Cookie başlığı Netscape çerez dosyasına çevrilir', () {
+    final text = netscapeCookies(
+      'www.instagram.com',
+      'sessionid=abc%3A1; csrftoken=x=y; bozuk; ds_user_id=42',
+    );
+    final lines = text.trim().split('\n');
+    expect(lines.first, '# Netscape HTTP Cookie File');
+    expect(lines, hasLength(4));
+    expect(
+      lines[1],
+      ['.instagram.com', 'TRUE', '/', 'TRUE', '0', 'sessionid', 'abc%3A1']
+          .join('\t'),
+    );
+    expect(lines[2], endsWith('csrftoken\tx=y'));
+  });
+
   test('winget ffmpeg klasörü paket içinde bulunur', () async {
     final root = await Directory.systemTemp.createTemp('dm_winget_test');
     addTearDown(() => root.delete(recursive: true));

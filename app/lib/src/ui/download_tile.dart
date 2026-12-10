@@ -52,7 +52,7 @@ class DownloadTile extends StatelessWidget {
           ),
         ],
       ),
-      trailing: DownloadActions(task: task),
+      trailing: DownloadActions(task: task, compact: true),
     );
   }
 

@@ -4,18 +4,26 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'exceptions.dart';
+import 'media_engine.dart';
 
 /// Çıkış biçimi.
 enum MediaFormat { mp4, mp3 }
 
 /// Video veya ses indirme seçenekleri.
 class MediaOptions {
-  const MediaOptions({this.format = MediaFormat.mp4, this.maxHeight});
+  const MediaOptions({
+    this.format = MediaFormat.mp4,
+    this.maxHeight,
+    this.cookiesFile,
+    this.playlistItem,
+  });
 
   factory MediaOptions.fromJson(Map<String, dynamic> json) => MediaOptions(
         format:
             MediaFormat.values.asNameMap()[json['format']] ?? MediaFormat.mp4,
         maxHeight: json['maxHeight'] as int?,
+        cookiesFile: json['cookiesFile'] as String?,
+        playlistItem: json['playlistItem'] as int?,
       );
 
   final MediaFormat format;
@@ -23,15 +31,37 @@ class MediaOptions {
   /// Video kalitesi sınırı, görüntünün kısa kenarı (örn. 720); null en iyi kalite demektir.
   final int? maxHeight;
 
+  /// Netscape biçiminde çerez dosyası. Oturum gerektiren içerikte (ör. Instagram
+  /// hikayeleri) kullanıcının kendi tarayıcı oturumu buradan okunur. Dosya uygulamanın
+  /// özel klasöründedir; çerezlerin kendisi kuyruk kaydına yazılmaz.
+  final String? cookiesFile;
+
+  /// Listede indirilecek öğenin sırası (1'den başlar); null ilk öğe demektir.
+  final int? playlistItem;
+
+  MediaOptions copyWith(
+          {int? maxHeight, String? cookiesFile, int? playlistItem}) =>
+      MediaOptions(
+        format: format,
+        maxHeight: maxHeight ?? this.maxHeight,
+        cookiesFile: cookiesFile ?? this.cookiesFile,
+        playlistItem: playlistItem ?? this.playlistItem,
+      );
+
   Map<String, dynamic> toJson() => {
         'format': format.name,
         'maxHeight': maxHeight,
+        if (cookiesFile != null) 'cookiesFile': cookiesFile,
+        if (playlistItem != null) 'playlistItem': playlistItem,
       };
 }
 
-/// yt-dlp masaüstü dışında çalışmaz.
-bool get isMediaSupported =>
-    Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+/// Bu platformda video indirilebilir mi? Android'de uygulamanın motoru atanınca true olur.
+bool get isMediaSupported => mediaEngine.isAvailable;
+
+/// Filigranlı biçimleri dışarıda bırakan yt-dlp biçim seçicisi.
+const String noWatermarkFormat =
+    'bv*[format_note!*=?watermark]+ba/b[format_note!*=?watermark]';
 
 /// Bu adres büyük olasılıkla dosya değil video sayfası mı?
 bool isLikelyMediaUrl(Uri uri) {
@@ -57,7 +87,8 @@ bool isLikelyMediaUrl(Uri uri) {
     'bilibili.com',
     'rumble.com',
   };
-  return hosts.contains(host);
+  // vm.tiktok.com gibi paylaşım kısaltmaları da alt alan adıdır.
+  return hosts.any((h) => host == h || host.endsWith('.$h'));
 }
 
 /// DRM kullanan ücretli platformlar. Bu sitelerde genel yöntem yalnızca tanıtım fragmanını
@@ -91,10 +122,19 @@ void rejectDrmPlatform(Uri uri) {
 
 /// Bulunan araçların yolları.
 class MediaToolPaths {
-  const MediaToolPaths({required this.ytDlp, required this.ffmpeg});
+  const MediaToolPaths({
+    required this.ytDlp,
+    required this.ffmpeg,
+    this.bundled = false,
+  });
   final String? ytDlp;
+
+  /// Araçlar uygulamayla geldiğinde null: yerini motor verir.
   final String? ffmpeg;
-  bool get isComplete => ytDlp != null && ffmpeg != null;
+
+  /// Araçlar uygulamaya gömülü mü (Android)?
+  final bool bundled;
+  bool get isComplete => bundled || (ytDlp != null && ffmpeg != null);
 }
 
 /// Masaüstünden açılan uygulamalar kabuğun PATH'ini görmez; paket yöneticilerinin
@@ -161,6 +201,9 @@ MediaToolPaths locateMediaTools({
   String? ffmpegPath,
   List<String>? searchDirs,
 }) {
+  if (mediaEngine.bundled) {
+    return const MediaToolPaths(ytDlp: 'yt-dlp', ffmpeg: null, bundled: true);
+  }
   final dirs = searchDirs ?? mediaToolSearchDirs();
   return MediaToolPaths(
     ytDlp: ytDlpPath ?? _findTool('yt-dlp', dirs),
@@ -169,15 +212,7 @@ MediaToolPaths locateMediaTools({
 }
 
 /// yt-dlp sürümü; çalıştırılamazsa null.
-Future<String?> mediaToolVersion(String ytDlp) async {
-  try {
-    final result = await Process.run(ytDlp, ['--version']);
-    if (result.exitCode != 0) return null;
-    return (result.stdout as String).trim();
-  } on ProcessException {
-    return null;
-  }
-}
+Future<String?> mediaToolVersion(String ytDlp) => mediaEngine.version(ytDlp);
 
 /// Eksik araç için kullanıcıya gösterilecek kurulum komutu.
 String mediaInstallHint() {
@@ -189,6 +224,7 @@ String mediaInstallHint() {
 }
 
 void requireMediaTools(MediaToolPaths tools) {
+  if (tools.isComplete) return;
   final missing = [
     if (tools.ytDlp == null) 'yt-dlp',
     if (tools.ffmpeg == null) 'ffmpeg',
@@ -204,12 +240,6 @@ const String _progressTemplate = 'download:DM %(progress.status)s '
     '%(progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s';
 const String _postTemplate =
     'postprocess:DMPP %(progress.status)s %(progress.postprocessor)s';
-
-/// Çalıştırma ortamı: Windows'ta çıktı kodlaması Türkçe karakterleri bozmasın.
-const Map<String, String> mediaProcessEnvironment = {
-  'PYTHONIOENCODING': 'utf-8',
-  'PYTHONUTF8': '1',
-};
 
 /// İndirme argümanları. Adres `--` sonrasında verilir: `-` ile başlayan adres seçenek
 /// olarak yorumlanamaz. `--no-config` kullanıcının yt-dlp ayarlarının (ör. `--exec`)
@@ -233,7 +263,8 @@ List<String> buildMediaDownloadArgs({
     // Birden çok video içeren sayfada yalnızca ilki: aksi halde adres başına tek
     // dosya varsayımı bozulur ve fazladan dosya iner.
     '--playlist-items',
-    '1',
+    '${options.playlistItem ?? 1}',
+    if (options.cookiesFile != null) ...['--cookies', options.cookiesFile!],
     '--newline',
     '--no-mtime',
     '--windows-filenames',
@@ -262,6 +293,10 @@ List<String> buildMediaDownloadArgs({
     ] else ...[
       // Önce seçilen kalite; aynı kalitede H.264 ve AAC tercih edilir. vcodec öne alınırsa
       // yalnızca VP9/AV1 olan 4K seçimi sessizce H.264 1080p'ye düşer.
+      // TikTok aynı videoyu filigranlı ve filigransız sunar; filigranlı olan yalnızca başka
+      // akış yoksa seçilir.
+      '-f',
+      '$noWatermarkFormat/bv*+ba/b',
       '-S',
       '${height == null ? 'res' : 'res:$height'},vcodec:h264,acodec:m4a',
       '--merge-output-format',
@@ -413,9 +448,26 @@ class MediaInfo {
     required this.title,
     required this.entries,
     this.qualities = const [],
+    this.itemCount = 0,
+    this.items = const [],
+    this.thumbnail,
+    this.duration,
   });
 
   final String title;
+
+  /// Listedeki öğe sayısı. Hikaye gibi listelerde öğelerin kendi sayfa adresi olmadığı
+  /// için [entries] boş kalabilir; öğeler o zaman sıra numarasıyla indirilir.
+  final int itemCount;
+
+  /// Listedeki öğelerin özeti, sırayla.
+  final List<MediaItem> items;
+
+  /// Küçük resim adresi; bilinmiyorsa null.
+  final String? thumbnail;
+
+  /// Süre (saniye); bilinmiyorsa null.
+  final double? duration;
 
   /// Videonun sunduğu kaliteler, en yüksek önce; bilinmiyorsa boş.
   final List<MediaQuality> qualities;
@@ -423,6 +475,57 @@ class MediaInfo {
   /// Oynatma listesi öğeleri; tek videoda boş.
   final List<MediaEntry> entries;
   bool get isPlaylist => entries.isNotEmpty;
+}
+
+/// Liste öğesinin özeti (ör. bir hikaye). Görüntü öğelerinde yt-dlp video biçimi
+/// bulamaz; bunlar [imageUrl] ile doğrudan dosya olarak indirilir.
+class MediaItem {
+  const MediaItem({
+    required this.index,
+    required this.id,
+    required this.title,
+    this.thumbnail,
+    this.duration,
+    this.isVideo = true,
+    this.imageUrl,
+  });
+
+  factory MediaItem.fromJson(int index, Map<String, dynamic> json) {
+    final duration = (json['duration'] as num?)?.toDouble();
+    final formats = json['formats'] as List<dynamic>? ?? const [];
+    final hasVideo = duration != null ||
+        formats.any((f) => f is Map && (f['vcodec'] ?? 'none') != 'none');
+    final thumbnails = (json['thumbnails'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .where((t) => t['url'] is String)
+        .toList()
+      ..sort((a, b) =>
+          ((a['width'] as num?) ?? 0).compareTo((b['width'] as num?) ?? 0));
+    final thumbnail = json['thumbnail'] as String? ??
+        (thumbnails.isEmpty ? null : thumbnails.last['url'] as String);
+    return MediaItem(
+      index: index,
+      id: '${json['id'] ?? index}',
+      title: json['title'] as String? ?? '$index',
+      thumbnail: thumbnail,
+      duration: duration,
+      isVideo: hasVideo,
+      imageUrl: hasVideo
+          ? null
+          : (thumbnails.isEmpty ? thumbnail : thumbnails.last['url'] as String),
+    );
+  }
+
+  /// 1'den başlayan sıra; [MediaOptions.playlistItem] ile aynı.
+  final int index;
+  final String id;
+  final String title;
+  final String? thumbnail;
+  final double? duration;
+  final bool isVideo;
+
+  /// Görüntü öğesinin en büyük hâli; video öğesinde null.
+  final String? imageUrl;
 }
 
 class MediaEntry {
@@ -437,39 +540,32 @@ Future<MediaInfo> probeMedia(
   MediaToolPaths tools, {
   bool wholePlaylist = true,
   String? proxy,
+  String? cookiesFile,
   Duration timeout = const Duration(minutes: 2),
 }) async {
   rejectDrmPlatform(url);
   requireMediaTools(tools);
-  final ProcessResult result;
-  try {
-    result = await Process.run(
-      tools.ytDlp!,
-      [
-        '--no-config',
-        '--no-warnings',
-        '--flat-playlist',
-        wholePlaylist ? '--yes-playlist' : '--no-playlist',
-        '-J',
-        if (proxy != null) ...['--proxy', 'http://$proxy'],
-        '--',
-        url.toString(),
-      ],
-      environment: mediaProcessEnvironment,
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
-    ).timeout(timeout);
-  } on ProcessException catch (e) {
-    throw MediaToolMissingException('yt-dlp çalıştırılamadı: ${e.message}');
-  } on Exception catch (e) {
-    throw MediaDownloadException('Video bilgisi alınamadı: $e');
-  }
+  final result = await mediaEngine.run(
+    tools.ytDlp!,
+    [
+      '--no-config',
+      '--no-warnings',
+      '--flat-playlist',
+      wholePlaylist ? '--yes-playlist' : '--no-playlist',
+      '-J',
+      if (proxy != null) ...['--proxy', 'http://$proxy'],
+      if (cookiesFile != null) ...['--cookies', cookiesFile],
+      '--',
+      url.toString(),
+    ],
+    timeout: timeout,
+  );
   if (result.exitCode != 0) {
-    throw classifyMediaError(result.stderr as String, result.exitCode);
+    throw classifyMediaError(result.stderr, result.exitCode);
   }
   final Object? decoded;
   try {
-    decoded = jsonDecode(result.stdout as String);
+    decoded = jsonDecode(result.stdout);
   } on FormatException catch (e) {
     throw MediaDownloadException('yt-dlp yanıtı okunamadı: ${e.message}');
   }
@@ -477,7 +573,8 @@ Future<MediaInfo> probeMedia(
     throw const MediaDownloadException('yt-dlp yanıtı okunamadı');
   }
   final entries = <MediaEntry>[];
-  for (final raw in (decoded['entries'] as List<dynamic>? ?? const [])) {
+  final rawEntries = decoded['entries'] as List<dynamic>? ?? const [];
+  for (final raw in rawEntries) {
     if (raw is! Map<String, dynamic>) continue;
     final address = raw['webpage_url'] ?? raw['url'];
     final uri = address is String ? Uri.tryParse(address) : null;
@@ -488,9 +585,18 @@ Future<MediaInfo> probeMedia(
       MediaEntry(url: uri, title: raw['title'] as String? ?? uri.toString()),
     );
   }
+  final items = <MediaItem>[];
+  for (final (index, raw) in rawEntries.indexed) {
+    if (raw is! Map<String, dynamic>) continue;
+    items.add(MediaItem.fromJson(index + 1, raw));
+  }
   return MediaInfo(
     title: decoded['title'] as String? ?? url.toString(),
     entries: entries,
+    items: items,
+    itemCount: rawEntries.length,
+    thumbnail: decoded['thumbnail'] as String?,
+    duration: (decoded['duration'] as num?)?.toDouble(),
     qualities: parseMediaQualities(decoded),
   );
 }
@@ -582,19 +688,21 @@ List<MediaQuality> parseMediaQualities(Map<String, dynamic> info) {
   return qualities;
 }
 
-/// Süreci ve alt süreçlerini (ffmpeg) durdurur.
-Future<void> stopMediaProcess(Process process) async {
-  if (Platform.isWindows) {
-    // Windows'ta kill alt süreçleri öldürmez; ffmpeg dosyayı kilitli tutardı.
-    await Process.run('taskkill', ['/PID', '${process.pid}', '/T', '/F']);
-  } else {
-    process.kill(ProcessSignal.sigint);
+/// Tarayıcının `Cookie` başlığını yt-dlp'nin okuduğu Netscape çerez dosyası metnine
+/// çevirir. Başlıkta alan adı ve süre bilgisi olmadığından çerezler [host] ve tüm alt
+/// alan adları için, oturum çerezi olarak yazılır.
+String netscapeCookies(String host, String cookieHeader) {
+  final domain =
+      '.${host.toLowerCase().replaceFirst(RegExp(r'^(www|m)\.'), '')}';
+  final lines = <String>['# Netscape HTTP Cookie File'];
+  for (final part in cookieHeader.split(';')) {
+    final index = part.indexOf('=');
+    if (index <= 0) continue;
+    final name = part.substring(0, index).trim();
+    final value = part.substring(index + 1).trim();
+    // Sekme veya satır sonu dosya biçimini bozar.
+    if (name.isEmpty || RegExp(r'[\t\r\n]').hasMatch(name + value)) continue;
+    lines.add([domain, 'TRUE', '/', 'TRUE', '0', name, value].join('\t'));
   }
-  await process.exitCode.timeout(
-    const Duration(seconds: 5),
-    onTimeout: () {
-      process.kill(ProcessSignal.sigkill);
-      return -1;
-    },
-  );
+  return '${lines.join('\n')}\n';
 }

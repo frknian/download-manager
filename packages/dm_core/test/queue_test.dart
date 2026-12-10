@@ -86,6 +86,20 @@ void main() {
     await queue.dispose();
   });
 
+  test('duraklatılmış eklenen görev sürdürülene kadar başlamaz', () async {
+    final queue = DownloadQueue(maxConcurrent: 2, tuning: _fast);
+    final task = queue.add(request('later.bin'), paused: true);
+    expect(task.state, DownloadState.paused);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(task.state, DownloadState.paused);
+    expect(File(p.join(dir.path, 'later.bin')).existsSync(), isFalse);
+
+    queue.resume(task);
+    await untilAllSettled(queue);
+    expect(task.state, DownloadState.completed);
+    await queue.dispose();
+  });
+
   test('kuyruk listeyi kaydeder, açılışta çalışanları sürdürür', () async {
     final path = p.join(dir.path, 'state', 'queue.json');
     final queue =

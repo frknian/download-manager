@@ -7,7 +7,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../android_media_engine.dart';
 import '../app_controller.dart';
+import '../browser/browser_page.dart';
+import '../browser/browser_store.dart';
+import '../settings.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -58,6 +62,36 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
           ),
+          SwitchListTile(
+            title: const Text('Panodaki bağlantıyı öner'),
+            subtitle: const Text(
+              'İndirme eklerken kopyalanmış bağlantı adres alanına yazılır.',
+            ),
+            value: settings.clipboardSuggest,
+            onChanged: (value) => unawaited(
+              controller.updateSettings((s) => s.clipboardSuggest = value),
+            ),
+          ),
+          if (Platform.isAndroid)
+            SwitchListTile(
+              title: const Text('Tarayıcıda indirmeden önce sor'),
+              subtitle: const Text(
+                'Kapalıysa dosya bağlantısına dokununca indirme hemen başlar.',
+              ),
+              value: settings.askBeforeDownload,
+              onChanged: (value) => unawaited(
+                controller.updateSettings((s) => s.askBeforeDownload = value),
+              ),
+            ),
+          ListTile(
+            title: const Text('Bitenleri listeden temizle'),
+            subtitle: const Text(
+              'Tamamlanan ve iptal edilen indirmeler listeden kalkar; '
+              'dosyalar silinmez.',
+            ),
+            trailing: const Icon(Icons.playlist_remove),
+            onTap: () => unawaited(_clearFinished(context, controller)),
+          ),
           const Divider(),
           const _SectionHeader('Bağlantı'),
           ListTile(
@@ -95,6 +129,48 @@ class SettingsPage extends StatelessWidget {
           if (isMediaSupported) ...[
             const _SectionHeader('Video'),
             const _MediaToolsStatus(),
+            ListTile(
+              title: const Text('Varsayılan biçim'),
+              trailing: DropdownButton<MediaFormat>(
+                value: settings.mediaFormat,
+                items: const [
+                  DropdownMenuItem(value: MediaFormat.mp4, child: Text('MP4')),
+                  DropdownMenuItem(
+                    value: MediaFormat.mp3,
+                    child: Text('MP3 (ses)'),
+                  ),
+                ],
+                onChanged: (value) => unawaited(
+                  controller.updateSettings((s) => s.mediaFormat = value!),
+                ),
+              ),
+            ),
+            ListTile(
+              title: const Text('Varsayılan kalite'),
+              subtitle: const Text(
+                'Video bu kaliteyi aşmayan en iyi seçenekle iner; her '
+                'indirmede değiştirilebilir.',
+              ),
+              trailing: DropdownButton<int?>(
+                value: settings.mediaMaxHeight,
+                items: [
+                  const DropdownMenuItem(child: Text('En iyi')),
+                  for (final h in {
+                    2160,
+                    1440,
+                    1080,
+                    720,
+                    480,
+                    360,
+                    ?settings.mediaMaxHeight,
+                  })
+                    DropdownMenuItem(value: h, child: Text('${h}p')),
+                ],
+                onChanged: (value) => unawaited(
+                  controller.updateSettings((s) => s.mediaMaxHeight = value),
+                ),
+              ),
+            ),
             const Divider(),
           ],
           const _SectionHeader('Torrent'),
@@ -163,8 +239,179 @@ class SettingsPage extends StatelessWidget {
             const Divider(),
             const _CaptureSection(),
           ],
+          if (Platform.isAndroid) ...[
+            const Divider(),
+            const _BrowserPrivacySection(),
+          ],
         ],
       ),
+    );
+  }
+
+  Future<void> _clearFinished(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final count = await controller.clearFinished();
+    messenger.showSnackBar(
+      SnackBar(content: Text('$count indirme listeden kaldırıldı')),
+    );
+  }
+}
+
+/// Tarayıcı ve gizlilik ayarları (Android).
+class _BrowserPrivacySection extends StatelessWidget {
+  const _BrowserPrivacySection();
+
+  Future<bool> _confirm(BuildContext context, String title, String body) async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(title),
+            content: Text(body),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Vazgeç'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Sil'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  void _done(BuildContext context, String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = context.watch<AppController>();
+    final store = context.read<BrowserStore>();
+    final settings = controller.settings;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SectionHeader('Tarayıcı'),
+        ListTile(
+          title: const Text('Arama motoru'),
+          trailing: DropdownButton<SearchEngine>(
+            value: settings.searchEngine,
+            items: [
+              for (final engine in SearchEngine.values)
+                DropdownMenuItem(value: engine, child: Text(engine.label)),
+            ],
+            onChanged: (value) => unawaited(
+              controller.updateSettings((s) => s.searchEngine = value!),
+            ),
+          ),
+        ),
+        SwitchListTile(
+          title: const Text('İndirmelerde tarayıcı oturumunu kullan'),
+          subtitle: const Text(
+            'Giriş gerektiren videolar ve Instagram hikayeleri için gerekir. '
+            'Çerezler yalnızca o siteye gönderilir.',
+          ),
+          value: settings.useBrowserCookies,
+          onChanged: (value) => unawaited(
+            controller.updateSettings((s) => s.useBrowserCookies = value),
+          ),
+        ),
+        const Divider(),
+        const _SectionHeader('Gizlilik'),
+        SwitchListTile(
+          title: const Text('Tarama geçmişini kaydet'),
+          value: settings.saveHistory,
+          onChanged: (value) => unawaited(
+            controller.updateSettings((s) => s.saveHistory = value),
+          ),
+        ),
+        SwitchListTile(
+          title: const Text('Üçüncü taraf çerezlerini engelle'),
+          subtitle: const Text(
+            'Reklam ve izleme çerezlerini azaltır; bazı girişler çalışmayabilir. '
+            'Tarayıcı yeniden açılınca uygulanır.',
+          ),
+          value: settings.blockThirdPartyCookies,
+          onChanged: (value) => unawaited(
+            controller.updateSettings((s) => s.blockThirdPartyCookies = value),
+          ),
+        ),
+        ListTile(
+          leading: const Icon(Icons.history),
+          title: const Text('Geçmişi temizle'),
+          onTap: () async {
+            if (await _confirm(
+              context,
+              'Geçmiş silinsin mi?',
+              'Ziyaret edilen sayfaların listesi silinir.',
+            )) {
+              store.clearHistory();
+              if (context.mounted) _done(context, 'Geçmiş temizlendi');
+            }
+          },
+        ),
+        ListTile(
+          leading: const Icon(Icons.cookie_outlined),
+          title: const Text('Çerezleri ve site verilerini temizle'),
+          subtitle: const Text('Tüm sitelerdeki oturumlarınız kapanır.'),
+          onTap: () async {
+            if (!await _confirm(
+              context,
+              'Çerezler silinsin mi?',
+              'Instagram dahil tüm sitelerden çıkış yapılır.',
+            )) {
+              return;
+            }
+            await controller.bridge.clearBrowserData(
+              cookies: true,
+              storage: true,
+            );
+            await controller.deleteCookieFiles();
+            if (context.mounted) {
+              _done(context, 'Çerezler ve site verileri silindi');
+            }
+          },
+        ),
+        ListTile(
+          leading: const Icon(Icons.cached),
+          title: const Text('Önbelleği temizle'),
+          onTap: () async {
+            await clearWebCache();
+            if (context.mounted) _done(context, 'Önbellek temizlendi');
+          },
+        ),
+        ListTile(
+          leading: const Icon(Icons.bookmark_remove_outlined),
+          title: const Text('Kaydedilenleri temizle'),
+          onTap: () async {
+            if (await _confirm(
+              context,
+              'Kaydedilenler silinsin mi?',
+              'Kaydettiğiniz tüm sayfa ve bağlantılar silinir.',
+            )) {
+              store.clearBookmarks();
+              if (context.mounted) _done(context, 'Kaydedilenler silindi');
+            }
+          },
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Text(
+            'Geçmiş, kaydedilenler ve çerezler yalnızca bu cihazda tutulur; '
+            'hiçbir sunucuya gönderilmez. Tarayıcıdaki gizli mod geçmiş '
+            'kaydetmez ve kapatılınca oturum verilerini siler.',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -194,8 +441,47 @@ class _MediaToolsStatusState extends State<_MediaToolsStatus> {
     }
   }
 
+  bool _updating = false;
+
+  Future<void> _update(AndroidMediaEngine engine) async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _updating = true);
+    String message;
+    try {
+      final updated = await engine.update();
+      final version = await engine.version('yt-dlp');
+      if (mounted) setState(() => _version = version);
+      message = updated
+          ? 'yt-dlp güncellendi: ${version ?? ''}'
+          : 'yt-dlp zaten güncel';
+    } on DownloadException catch (e) {
+      message = e.message;
+    }
+    if (mounted) setState(() => _updating = false);
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (mediaEngine case final AndroidMediaEngine engine) {
+      return ListTile(
+        leading: const Icon(Icons.check_circle_outline),
+        title: const Text('Video indirme hazır'),
+        subtitle: Text(
+          'yt-dlp ${_version ?? '…'} uygulamayla gelir; birkaç günde bir kendiliğinden '
+          'güncellenir. DRM korumalı içerikler indirilemez.',
+        ),
+        trailing: _updating
+            ? const SizedBox.square(
+                dimension: 24,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : TextButton(
+                onPressed: () => unawaited(_update(engine)),
+                child: const Text('Güncelle'),
+              ),
+      );
+    }
     if (_tools.isComplete) {
       return ListTile(
         leading: const Icon(Icons.check_circle_outline),

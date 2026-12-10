@@ -12,11 +12,13 @@ import io.flutter.embedding.engine.dart.DartExecutor
 class DmApplication : Application() {
     lateinit var bridge: PlatformBridge
         private set
+    private lateinit var ytDlp: YtDlpBridge
 
     override fun onCreate() {
         super.onCreate()
         val engine = FlutterEngine(this)
         bridge = PlatformBridge(this, engine.dartExecutor.binaryMessenger)
+        ytDlp = YtDlpBridge(this, engine.dartExecutor.binaryMessenger)
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
         FlutterEngineCache.getInstance().put(ENGINE_ID, engine)
     }

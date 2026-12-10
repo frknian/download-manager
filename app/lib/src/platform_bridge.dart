@@ -73,4 +73,74 @@ class PlatformBridge {
       'name': displayName,
     });
   }
+
+  /// Tarayıcının [url] için gönderdiği `Cookie` başlığı; yoksa null.
+  Future<String?> cookiesFor(Uri url) async {
+    if (!Platform.isAndroid) return null;
+    final value = await _channel.invokeMethod<String>('getCookies', {
+      'url': url.toString(),
+    });
+    return value == null || value.isEmpty ? null : value;
+  }
+
+  /// Tarayıcının çerezlerini ve site depolamasını siler.
+  Future<void> clearBrowserData({
+    bool cookies = false,
+    bool storage = false,
+  }) async {
+    if (!Platform.isAndroid) return;
+    await _channel.invokeMethod<void>('clearBrowserData', {
+      'cookies': cookies,
+      'storage': storage,
+    });
+  }
+
+  /// Sistem paylaş menüsünü metinle açar.
+  Future<void> shareText(String text, {String? subject}) async {
+    if (!Platform.isAndroid) return;
+    await _channel.invokeMethod<bool>('shareText', {
+      'text': text,
+      'subject': subject,
+    });
+  }
+
+  /// İndirilen dosyayı paylaşır. [contentUri] İndirilenler'deki kopyadır, yoksa [path].
+  Future<void> shareFile({String? contentUri, String? path, String? mime}) =>
+      _fileIntent('shareFile', contentUri, path, mime);
+
+  /// Dosyayı onu açabilen başka bir uygulamada açar.
+  Future<void> openFile({String? contentUri, String? path, String? mime}) =>
+      _fileIntent('openFile', contentUri, path, mime);
+
+  Future<void> _fileIntent(
+    String method,
+    String? contentUri,
+    String? path,
+    String? mime,
+  ) async {
+    if (!Platform.isAndroid) return;
+    await _channel.invokeMethod<bool>(method, {
+      'uri': contentUri,
+      'path': path,
+      'mime': mime,
+    });
+  }
+
+  /// Uygulamanın İndirilenler'e eklediği dosyayı siler.
+  Future<bool> deleteContent(String contentUri) async {
+    if (!Platform.isAndroid) return false;
+    return await _channel.invokeMethod<bool>('deleteContent', {
+          'uri': contentUri,
+        }) ??
+        false;
+  }
+
+  /// İndirilenler'deki kopya hâlâ duruyor mu (kullanıcı silmiş olabilir)?
+  Future<bool> contentExists(String contentUri) async {
+    if (!Platform.isAndroid) return false;
+    return await _channel.invokeMethod<bool>('contentExists', {
+          'uri': contentUri,
+        }) ??
+        false;
+  }
 }
