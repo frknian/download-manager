@@ -58,6 +58,7 @@ class _HomePageState extends State<HomePage> {
   String? _selectedId;
   int _tab = 0;
   DownloadFilter _filter = DownloadFilter.all;
+  DownloadCategory? _category;
   String _query = '';
   bool _searching = false;
 
@@ -164,6 +165,14 @@ class _HomePageState extends State<HomePage> {
     final query = _query.trim().toLowerCase();
     return tasks.where((t) {
       if (!_filter.matches(t)) return false;
+      if (_category != null) {
+        final cat = classifyDownloadCategory(
+          t.current.fileName ?? t.request.fileName,
+          isTorrent: t.current.isTorrent || isTorrentUri(t.request.url),
+          isMedia: t.current.isMedia || t.request.media != null,
+        );
+        if (cat != _category) return false;
+      }
       if (query.isEmpty) return true;
       final name = (t.current.fileName ?? '').toLowerCase();
       return name.contains(query) ||
@@ -196,7 +205,7 @@ class _HomePageState extends State<HomePage> {
                 ),
                 onChanged: (value) => setState(() => _query = value),
               )
-            : const Text('İndirme Yöneticisi'),
+            : const Text('NJ Downloader Manager'),
         actions: [
           IconButton(
             tooltip: _searching ? 'Aramayı kapat' : 'Ara',
@@ -291,6 +300,31 @@ class _HomePageState extends State<HomePage> {
                         onSelected: (_) => setState(() => _filter = filter),
                       ),
                     ),
+                  for (final category in DownloadCategory.values)
+                    if (allTasks.any(
+                      (t) =>
+                          classifyDownloadCategory(
+                            t.current.fileName ?? t.request.fileName,
+                            isTorrent:
+                                t.current.isTorrent ||
+                                isTorrentUri(t.request.url),
+                            isMedia:
+                                t.current.isMedia || t.request.media != null,
+                          ) ==
+                          category,
+                    ))
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: FilterChip(
+                          label: Text(category.label),
+                          selected: _category == category,
+                          onSelected: (_) => setState(
+                            () => _category = _category == category
+                                ? null
+                                : category,
+                          ),
+                        ),
+                      ),
                 ],
               ),
             ),

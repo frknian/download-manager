@@ -1,19 +1,29 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>İndirme Yöneticisi</title>
+  <title>NJ Downloader Manager</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="popup">
-  <h1>İndirme Yöneticisi</h1>
+  <header class="brand">
+    <img src="icons/icon32.png" alt="NJ" width="24" height="24">
+    <h1>NJ Downloader Manager</h1>
+  </header>
+  <div id="status-row" class="status-row">
+    <span id="status-dot" class="dot"></span>
+    <span id="status" role="status">Checking…</span>
+  </div>
   <label class="row">
     <input id="intercept" type="checkbox">
-    Chrome indirmelerini devral
+    Intercept browser downloads
   </label>
-  <div id="status" role="status"></div>
-  <p class="hint">Oturum gerektiren dosyalarda kapatın: çerezler uygulamaya aktarılmaz.</p>
-  <button id="options">Ayarlar</button>
+  <section id="queue-summary" class="queue" hidden>
+    <div id="queue-counts" class="counts"></div>
+    <ul id="task-list" class="task-list"></ul>
+  </section>
+  <p class="hint">Disable for cookie-protected sites; browser cookies are never sent.</p>
+  <button id="options" class="primary">Settings</button>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

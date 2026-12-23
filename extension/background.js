@@ -9,7 +9,7 @@ async function getConfig() {
 chrome.runtime.onInstalled.addListener((details) => {
   chrome.contextMenus.create({
     id: MENU_ID,
-    title: "İndirme Yöneticisi ile indir",
+    title: "Download with NJ Downloader Manager",
     contexts: ["link", "image", "video", "audio"],
   });
   if (details.reason === "install") chrome.runtime.openOptionsPage();
@@ -25,8 +25,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (!sent) await showBadge("!");
 });
 
-// Tarayıcının başlattığı indirmeyi uygulamaya devreder. Önce uygulamaya gönderilir,
-// yalnızca kabul edilirse tarayıcıdaki iptal edilir: uygulama kapalıysa indirme kaybolmaz.
+// Hands off browser-started downloads to the local app. Only cancels the browser
+// download if the app accepts (202): if the app is closed, nothing is lost.
 chrome.downloads.onCreated.addListener(async (item) => {
   const config = await getConfig();
   if (!config.intercept || !config.token) return;
@@ -39,13 +39,13 @@ chrome.downloads.onCreated.addListener(async (item) => {
     await chrome.downloads.cancel(item.id);
     await chrome.downloads.erase({ id: item.id });
   } catch (error) {
-    // Dosya çok küçükse indirme zaten bitmiş olabilir; ikisi de zararsız kalır.
-    console.warn("Tarayıcı indirmesi iptal edilemedi", error);
+    // Very small files may finish before cancel executes; both states are safe.
+    console.warn("Could not cancel browser download", error);
   }
 });
 
 async function showBadge(text) {
-  await chrome.action.setBadgeBackgroundColor({ color: "#B3261E" });
+  await chrome.action.setBadgeBackgroundColor({ color: "#D92335" });
   await chrome.action.setBadgeText({ text });
   setTimeout(() => chrome.action.setBadgeText({ text: "" }), 4000);
 }

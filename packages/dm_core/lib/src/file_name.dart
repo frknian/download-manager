@@ -97,3 +97,39 @@ String? fileNameFromUri(Uri uri) {
   final segments = uri.pathSegments.where((s) => s.isNotEmpty);
   return segments.isEmpty ? null : segments.last;
 }
+
+/// Uzantısız bağlantılarda HTTP yanıt başlıklarından indirilebilir dosya tespiti.
+bool isDownloadableResponse({
+  String? contentType,
+  String? contentDisposition,
+}) {
+  if (contentDisposition != null &&
+      contentDisposition.toLowerCase().trimLeft().startsWith('attachment')) {
+    return true;
+  }
+  final mime = contentType?.split(';').first.trim().toLowerCase() ?? '';
+  if (mime.isEmpty) return false;
+  if (mime == 'text/html' ||
+      mime == 'application/xhtml+xml' ||
+      mime == 'text/plain' ||
+      mime == 'text/css' ||
+      mime == 'application/json' ||
+      mime == 'application/javascript' ||
+      mime == 'text/javascript') {
+    return false;
+  }
+  return mime == 'application/octet-stream' ||
+      mime == 'application/pdf' ||
+      mime == 'application/zip' ||
+      mime == 'application/x-zip-compressed' ||
+      mime == 'application/gzip' ||
+      mime == 'application/x-rar-compressed' ||
+      mime == 'application/x-7z-compressed' ||
+      mime == 'application/x-tar' ||
+      mime == 'application/x-bittorrent' ||
+      mime == 'application/x-apple-diskimage' ||
+      mime == 'application/x-msdownload' ||
+      mime.startsWith('application/vnd.') ||
+      mime.startsWith('video/') ||
+      mime.startsWith('audio/');
+}

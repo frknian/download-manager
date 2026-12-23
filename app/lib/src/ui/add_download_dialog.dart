@@ -233,6 +233,13 @@ class _AddDownloadDialogState extends State<AddDownloadDialog> {
   String? _validateUrl(String? value) {
     final text = value?.trim() ?? '';
     if (text.isEmpty) return 'Bir adres girin';
+    if (text.contains('\n')) {
+      final batch = parseBatchUrls(text);
+      if (batch.urls.isEmpty) {
+        return 'Geçerli en az bir http://, https:// veya magnet: adresi girin';
+      }
+      return null;
+    }
     final uri = Uri.tryParse(text);
     if (uri == null) return 'Geçersiz adres';
     if (isTorrentUri(uri)) return null;
@@ -279,8 +286,43 @@ class _AddDownloadDialogState extends State<AddDownloadDialog> {
     final controller = context.read<AppController>();
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    final url = Uri.parse(_url.text.trim());
+    final rawInput = _url.text.trim();
+    if (!_mediaMode && rawInput.contains('\n')) {
+      final batch = parseBatchUrls(rawInput);
+      var added = 0;
+      var dupes = batch.duplicateCount;
+      for (final uri in batch.urls) {
+        if (controller.findDuplicate(uri) != null) {
+          dupes++;
+          continue;
+        }
+        controller.addDownload(uri);
+        added++;
+      }
+      navigator.pop();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            '$added indirme eklendi'
+            '${dupes > 0 ? ', $dupes yinelenen atlandı' : ''}'
+            '${batch.invalidCount > 0 ? ', ${batch.invalidCount} geçersiz atlandı' : ''}',
+          ),
+        ),
+      );
+      return;
+    }
+    final url = Uri.parse(rawInput);
     if (!_mediaMode) {
+      final duplicate = controller.findDuplicate(url);
+      if (duplicate != null) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Bu bağlantı zaten listede mevcut; yine de yeni kayıt eklendi.',
+            ),
+          ),
+        );
+      }
       final name = _name.text.trim();
       final sha = _sha256.text.trim();
       controller.addDownload(
@@ -409,11 +451,14 @@ class _AddDownloadDialogState extends State<AddDownloadDialog> {
                 TextFormField(
                   controller: _url,
                   autofocus: true,
-                  keyboardType: TextInputType.url,
+                  keyboardType: TextInputType.multiline,
+                  minLines: 1,
+                  maxLines: 5,
                   textInputAction: TextInputAction.done,
                   decoration: const InputDecoration(
-                    labelText: 'Adres veya magnet bağlantısı',
+                    labelText: 'Adres, toplu URL listesi veya magnet',
                     hintText: 'https://ornek.com/dosya.zip',
+                    helperText: 'Birden çok adres için her satıra bir URL yazın.',
                   ),
                   validator: _validateUrl,
                   onFieldSubmitted: (_) => unawaited(_submit()),

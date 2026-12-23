@@ -11,6 +11,7 @@ import 'src/android_media_engine.dart';
 import 'src/app_controller.dart';
 import 'src/browser/browser_store.dart';
 import 'src/ui/home_page.dart';
+import 'src/ui/logo.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -40,12 +41,17 @@ class DownloadManagerApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF1F6FEB);
     return MaterialApp(
-      title: 'İndirme Yöneticisi',
+      title: 'NJ Downloader Manager',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: seed, brightness: Brightness.light),
-      darkTheme: ThemeData(colorSchemeSeed: seed, brightness: Brightness.dark),
+      theme: ThemeData(
+        colorSchemeSeed: BrandColors.primary,
+        brightness: Brightness.light,
+      ),
+      darkTheme: ThemeData(
+        colorSchemeSeed: BrandColors.primary,
+        brightness: Brightness.dark,
+      ),
       home: const HomePage(),
     );
   }

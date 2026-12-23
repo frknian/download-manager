@@ -144,6 +144,7 @@ class AppController extends ChangeNotifier {
     final server = CaptureServer(
       token: settings.captureToken,
       port: settings.capturePort,
+      onStatus: _captureStatus,
       onRequest: (request) {
         addDownload(
           request.url,
@@ -632,6 +633,77 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  Map<String, Object?> _captureStatus() {
+    var active = 0;
+    var queued = 0;
+    var completed = 0;
+    var failed = 0;
+    var totalSpeed = 0.0;
+    for (final task in tasks) {
+      final state = task.state;
+      if (state.isActive) {
+        active++;
+        totalSpeed += task.current.bytesPerSecond;
+      } else if (state == DownloadState.queued) {
+        queued++;
+      } else if (state == DownloadState.completed) {
+        completed++;
+      } else if (state == DownloadState.failed) {
+        failed++;
+      }
+    }
+    final summaryTasks = [
+      for (final task in tasks.where((t) => t.state.isActive || t.state == DownloadState.queued).take(5))
+        {
+          'id': task.id,
+          'fileName': task.current.fileName ?? task.request.url.pathSegments.lastOrNull ?? 'download',
+          'state': task.state.name,
+          'downloadedBytes': task.current.downloadedBytes,
+          'totalBytes': task.current.totalBytes,
+          'bytesPerSecond': task.current.bytesPerSecond,
+          'etaSeconds': task.current.eta?.inSeconds,
+        },
+    ];
+    return {
+      'active': active,
+      'queued': queued,
+      'completed': completed,
+      'failed': failed,
+      'totalSpeedBytes': totalSpeed.round(),
+      'tasks': summaryTasks,
+    };
+  }
+
+  /// Aynı URL için aktif/kayıtlı (iptal edilmemiş) indirme varsa döndürür.
+  DownloadTask? findDuplicate(Uri url) => queue.findByUrl(url);
+
+  /// Instagram hikayelerini oturum/çerez kullanmadan yalnızca herkese açık izinli
+  /// erişim varsa listelemeyi dener. Platform giriş isterse dürüst hata fırlatır.
+  Future<MediaInfo> probePublicStories(String username) async {
+    final url = instagramStoriesUrl(username);
+    try {
+      return await probeMedia(
+        url,
+        locateMediaTools(),
+        proxy: settings.proxy,
+        timeout: const Duration(seconds: 45),
+      );
+    } on DownloadException catch (e) {
+      final lower = e.message.toLowerCase();
+      if (lower.contains('login') ||
+          lower.contains('log in') ||
+          lower.contains('sign in') ||
+          lower.contains('oturum') ||
+          lower.contains('giriş') ||
+          lower.contains('401') ||
+          lower.contains('403') ||
+          lower.contains('cookies')) {
+        throw const MediaDownloadException(instagramPublicLoginRequiredMessage);
+      }
+      rethrow;
+    }
+  }
+
   /// Instagram hikayelerini kullanıcının tarayıcıdaki oturumuyla listeler.
   Future<MediaInfo> probeStories(String username) async {
     final url = instagramStoriesUrl(username);
@@ -725,6 +797,12 @@ class AppController extends ChangeNotifier {
 const String instagramLoginMessage =
     'Hikayeleri görmek için önce uygulamanın tarayıcısında Instagram\'a '
     'giriş yapın.';
+
+/// Hesapsız/oturumsuz denemede platform giriş zorunlu tutarsa gösterilir.
+const String instagramPublicLoginRequiredMessage =
+    'Instagram bu hikaye için giriş yapılmasını zorunlu tutuyor. Oturumsuz '
+    'erişim garanti edilmez; isteğe bağlı olarak tarayıcıda giriş yapıp '
+    '"Oturumlu" kipini kullanabilirsiniz.';
 
 /// Kullanıcı adı, profil veya hikaye adresinden hikaye listesinin adresi.
 Uri instagramStoriesUrl(String input) =>

@@ -65,9 +65,11 @@ def main() -> None:
     (res / "drawable/ic_launcher_background.xml").write_text(
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<shape xmlns:android="http://schemas.android.com/apk/res/android">\n'
-        '    <gradient android:angle="270" android:startColor="#2F7BFF" android:endColor="#0B2E8A" />\n'
+        '    <gradient android:angle="315" android:startColor="#E52D40" android:centerColor="#D92335" android:endColor="#9E1322" />\n'
         "</shape>\n"
     )
+
+    resize(FULL, 256, APP / "linux/app_icon.png")
 
     icons = APP.parent / "extension/icons"
     for size in (16, 32, 48, 128):

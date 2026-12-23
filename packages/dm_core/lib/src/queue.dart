@@ -48,6 +48,18 @@ class DownloadQueue {
 
   int get activeCount => _tasks.where((t) => t.state.isActive).length;
 
+  /// Aynı URL için iptal edilmemiş mevcut görev varsa döndürür (duplicate uyarısı).
+  DownloadTask? findByUrl(Uri url) {
+    final target = url.toString();
+    for (final task in _tasks) {
+      if (task.state != DownloadState.canceled &&
+          task.request.url.toString() == target) {
+        return task;
+      }
+    }
+    return null;
+  }
+
   set maxConcurrent(int value) {
     _maxConcurrent = value < 1 ? 1 : value;
     _pump();

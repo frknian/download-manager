@@ -38,11 +38,15 @@ class BrowserStore extends ChangeNotifier {
   final File file;
   final List<PageEntry> _history = [];
   final List<PageEntry> _bookmarks = [];
+  final List<String> _openTabs = [];
   Future<void> _write = Future.value();
 
   /// En yeni önce.
   List<PageEntry> get history => List.unmodifiable(_history);
   List<PageEntry> get bookmarks => List.unmodifiable(_bookmarks);
+
+  /// Yeniden açılışta geri yüklenecek (gizli olmayan) sekme adresleri.
+  List<String> get openTabs => List.unmodifiable(_openTabs);
 
   static Future<BrowserStore> load(File file) async {
     final store = BrowserStore(file);
@@ -52,6 +56,14 @@ class BrowserStore extends ChangeNotifier {
         if (json is Map<String, dynamic>) {
           store._history.addAll(_entries(json['history']));
           store._bookmarks.addAll(_entries(json['bookmarks']));
+          final rawTabs = json['openTabs'];
+          if (rawTabs is List) {
+            for (final url in rawTabs) {
+              if (url is String && _isWebAddress(url)) {
+                store._openTabs.add(url);
+              }
+            }
+          }
         }
       }
     } on FormatException {
@@ -131,6 +143,16 @@ class BrowserStore extends ChangeNotifier {
     _changed();
   }
 
+  /// Açık (gizli olmayan) sekmeleri kaydeder; gizli sekmeler asla diske yazılmaz.
+  void saveOpenTabs(Iterable<String> urls) {
+    final filtered = urls.where(_isWebAddress).take(20).toList();
+    if (listEquals(_openTabs, filtered)) return;
+    _openTabs
+      ..clear()
+      ..addAll(filtered);
+    _changed();
+  }
+
   static bool _isWebAddress(String url) {
     final uri = Uri.tryParse(url);
     return uri != null && (uri.isScheme('http') || uri.isScheme('https'));
@@ -152,6 +174,7 @@ class BrowserStore extends ChangeNotifier {
         jsonEncode({
           'history': [for (final e in _history) e.toJson()],
           'bookmarks': [for (final e in _bookmarks) e.toJson()],
+          'openTabs': _openTabs,
         }),
         flush: true,
       );

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "İndirme Yöneticisi Bağlantısı",
-  "version": "0.1.0",
-  "description": "Chrome indirmelerini yerel İndirme Yöneticisi uygulamasına gönderir.",
+  "name": "NJ Downloader Manager Connector",
+  "version": "1.2.0",
+  "description": "Connects Chrome, Brave, and Edge downloads to the local NJ Downloader Manager app with live queue status.",
   "permissions": [
     "downloads",
     "contextMenus",
@@ -16,7 +16,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "İndirme Yöneticisi",
+    "default_title": "NJ Downloader Manager",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

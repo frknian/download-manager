@@ -21,8 +21,49 @@ const String desktopUserAgent =
 /// WebView önbelleğini siler; Android'de önbellek tüm WebView'lar için ortaktır.
 Future<void> clearWebCache() => WebViewController().clearCache();
 
-/// Uygulama içi tarayıcı (Android). Sayfadaki videoları ve dosya bağlantılarını yakalar,
-/// indirme seçeneklerini sunar.
+/// Uzantısız ama indirme olasılığı yüksek adresleri (ör. `download.php?id=1`,
+/// `/export`, `?attachment=1`) belirler; ardından `HEAD` başlıklarıyla doğrulanır.
+bool looksAmbiguousDownloadUrl(Uri uri) {
+  final path = uri.path.toLowerCase();
+  final query = uri.query.toLowerCase();
+  if (path.contains('/download') ||
+      path.contains('/export') ||
+      path.contains('/attachment') ||
+      path.endsWith('.php') ||
+      path.endsWith('.ashx') ||
+      path.endsWith('.aspx')) {
+    return true;
+  }
+  return query.contains('download=') ||
+      query.contains('attachment=') ||
+      query.contains('export=download') ||
+      query.contains('file=');
+}
+
+class _BrowserTab {
+  _BrowserTab({
+    required this.id,
+    required this.controller,
+    this.incognito = false,
+    this.showHome = true,
+    this.current,
+  });
+
+  final int id;
+  final WebViewController controller;
+  final bool incognito;
+  bool showHome;
+  bool desktopMode = false;
+  Uri? current;
+  String title = '';
+  int progress = 100;
+  bool canGoForward = false;
+  List<PageMedia> pageMedia = const [];
+}
+
+/// Uygulama içi çok sekmeli tarayıcı (Android).
+/// Sayfadaki videoları ve uzantılı/uzantısız dosya bağlantılarını yakalar,
+/// birden fazla medya öğesini toplu seçtirir ve sekme geri yükleme sunar.
 class BrowserPage extends StatefulWidget {
   const BrowserPage({super.key});
 
@@ -31,48 +72,83 @@ class BrowserPage extends StatefulWidget {
 }
 
 class _BrowserPageState extends State<BrowserPage> {
-  late final WebViewController _web;
+  final List<_BrowserTab> _tabs = [];
+  int _nextTabId = 1;
+  int _activeIndex = 0;
+
   final _address = TextEditingController();
   final _addressFocus = FocusNode();
   StreamSubscription<Uri>? _requests;
 
-  Uri? _current;
-  String _title = '';
-  int _progress = 100;
-  bool _canGoForward = false;
-  bool _showHome = true;
-  bool _incognito = false;
-  bool _desktopMode = false;
-  List<PageMedia> _pageMedia = const [];
-
   AppController get _app => context.read<AppController>();
+  _BrowserTab get _active => _tabs[_activeIndex];
 
   @override
   void initState() {
     super.initState();
-    _web = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..addJavaScriptChannel(pageChannelName, onMessageReceived: _onMessage)
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onPageStarted: (url) => _onUrl(url, started: true),
-          onUrlChange: (change) {
-            if (change.url != null) _onUrl(change.url!);
-          },
-          onProgress: (value) {
-            if (mounted) setState(() => _progress = value);
-          },
-          onPageFinished: (_) => unawaited(_onPageFinished()),
-          onNavigationRequest: _onNavigationRequest,
-        ),
-      );
-    _applyPrivacy();
+    final saved = context.read<BrowserStore>().openTabs;
+    if (saved.isEmpty) {
+      _createTab(select: true);
+    } else {
+      for (final raw in saved) {
+        final uri = Uri.tryParse(raw);
+        if (uri != null) {
+          _createTab(initialUrl: uri, select: false, persist: false);
+        }
+      }
+      if (_tabs.isEmpty) _createTab(select: true);
+      _syncAddressBar();
+    }
     _requests = _app.browserRequests.listen(_load);
   }
 
-  /// Gizlilik ayarlarını WebView'a uygular.
-  void _applyPrivacy() {
-    final platform = _web.platform;
+  _BrowserTab _createTab({
+    Uri? initialUrl,
+    bool incognito = false,
+    bool select = true,
+    bool persist = true,
+  }) {
+    late final _BrowserTab tab;
+    final web = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..addJavaScriptChannel(
+        pageChannelName,
+        onMessageReceived: (message) => _onMessage(tab, message),
+      )
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageStarted: (url) => _onUrl(tab, url, started: true),
+          onUrlChange: (change) {
+            if (change.url != null) _onUrl(tab, change.url!);
+          },
+          onProgress: (value) {
+            if (mounted && identical(tab, _active)) {
+              setState(() => tab.progress = value);
+            } else {
+              tab.progress = value;
+            }
+          },
+          onPageFinished: (_) => unawaited(_onPageFinished(tab)),
+          onNavigationRequest: (request) => _onNavigationRequest(tab, request),
+        ),
+      );
+    _applyPrivacy(web);
+    tab = _BrowserTab(
+      id: _nextTabId++,
+      controller: web,
+      incognito: incognito,
+      showHome: initialUrl == null,
+      current: initialUrl,
+    );
+    _tabs.add(tab);
+    if (select) _activeIndex = _tabs.length - 1;
+    if (initialUrl != null) unawaited(web.loadRequest(initialUrl));
+    if (persist) _persistTabs();
+    return tab;
+  }
+
+  void _applyPrivacy(WebViewController web) {
+    final platform = web.platform;
     if (platform is AndroidWebViewController) {
       final cookies = WebViewCookieManager().platform;
       if (cookies is AndroidWebViewCookieManager) {
@@ -90,49 +166,71 @@ class _BrowserPageState extends State<BrowserPage> {
   @override
   void dispose() {
     unawaited(_requests?.cancel());
-    if (_incognito) unawaited(_wipeSession());
+    if (_tabs.any((t) => t.incognito)) unawaited(_wipeSession());
     _address.dispose();
     _addressFocus.dispose();
     super.dispose();
   }
 
-  void _onUrl(String url, {bool started = false}) {
-    final uri = Uri.tryParse(url);
-    if (uri == null || !mounted) return;
-    setState(() {
-      _current = uri;
-      if (started) _pageMedia = const [];
-      if (!_addressFocus.hasFocus) _address.text = url;
-    });
-    unawaited(_updateNavState());
+  void _persistTabs() {
+    final urls = [
+      for (final t in _tabs)
+        if (!t.incognito && !t.showHome && t.current != null)
+          t.current!.toString(),
+    ];
+    context.read<BrowserStore>().saveOpenTabs(urls);
   }
 
-  Future<void> _onPageFinished() async {
+  void _syncAddressBar() {
+    if (_addressFocus.hasFocus) return;
+    _address.text = _active.showHome ? '' : (_active.current?.toString() ?? '');
+  }
+
+  void _onUrl(_BrowserTab tab, String url, {bool started = false}) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !mounted) return;
+    tab.current = uri;
+    if (started) tab.pageMedia = const [];
+    if (identical(tab, _active)) {
+      setState(() {
+        if (!_addressFocus.hasFocus) _address.text = url;
+      });
+      unawaited(_updateNavState(tab));
+    }
+    _persistTabs();
+  }
+
+  Future<void> _onPageFinished(_BrowserTab tab) async {
     try {
-      await _web.runJavaScript(pageScript);
+      await tab.controller.runJavaScript(pageScript);
     } on PlatformException {
       // Bazı sayfalar (ör. hata sayfası) betiği kabul etmez.
     }
-    final title = await _web.getTitle() ?? '';
+    final title = await tab.controller.getTitle() ?? '';
     if (!mounted) return;
-    setState(() => _title = title);
-    final url = _current;
-    if (url != null && !_incognito && _app.settings.saveHistory) {
+    tab.title = title;
+    final url = tab.current;
+    if (url != null && !tab.incognito && _app.settings.saveHistory) {
       context.read<BrowserStore>().recordVisit(url.toString(), title);
     }
-    await _updateNavState();
-  }
-
-  Future<void> _updateNavState() async {
-    final forward = await _web.canGoForward();
-    if (mounted) {
-      setState(() {
-        _canGoForward = forward;
-      });
+    if (identical(tab, _active)) {
+      setState(() {});
+      await _updateNavState(tab);
     }
   }
 
-  NavigationDecision _onNavigationRequest(NavigationRequest request) {
+  Future<void> _updateNavState(_BrowserTab tab) async {
+    final forward = await tab.controller.canGoForward();
+    if (mounted) {
+      tab.canGoForward = forward;
+      if (identical(tab, _active)) setState(() {});
+    }
+  }
+
+  NavigationDecision _onNavigationRequest(
+    _BrowserTab tab,
+    NavigationRequest request,
+  ) {
     final uri = Uri.tryParse(request.url);
     if (uri == null) return NavigationDecision.prevent;
     if (!(uri.isScheme('http') ||
@@ -140,25 +238,46 @@ class _BrowserPageState extends State<BrowserPage> {
         uri.isScheme('about') ||
         uri.isScheme('data') ||
         uri.isScheme('blob'))) {
-      // intent://, market:// gibi adresler başka uygulamaya aittir; açılmaz.
       _snack('Bu bağlantı tarayıcıda açılamıyor');
       return NavigationDecision.prevent;
     }
     if (request.isMainFrame &&
-        (uri.isScheme('http') || uri.isScheme('https')) &&
-        looksLikeFileUrl(uri)) {
-      unawaited(_offerDownload(uri));
-      return NavigationDecision.prevent;
+        (uri.isScheme('http') || uri.isScheme('https'))) {
+      if (looksLikeFileUrl(uri)) {
+        unawaited(_offerDownload(uri, tab: tab));
+        return NavigationDecision.prevent;
+      }
+      if (looksAmbiguousDownloadUrl(uri)) {
+        unawaited(_probeAndOfferIfDownloadable(uri, tab: tab));
+      }
     }
     return NavigationDecision.navigate;
   }
 
-  void _onMessage(JavaScriptMessage message) {
+  Future<void> _probeAndOfferIfDownloadable(
+    Uri uri, {
+    required _BrowserTab tab,
+  }) async {
+    try {
+      final probe = await probeUrl(
+        uri,
+        timeout: const Duration(seconds: 6),
+        proxy: _app.settings.proxy,
+      );
+      if (!mounted || !probe.isDownloadable) return;
+      await _offerDownload(uri, tab: tab);
+    } on DownloadException {
+      // Başlık sorgusu başarısızsa normal sayfa yüklemesi sürer.
+    }
+  }
+
+  void _onMessage(_BrowserTab tab, JavaScriptMessage message) {
     switch (PageMessage.parse(message.message)) {
       case PageMediaFound(:final items):
-        if (mounted) setState(() => _pageMedia = items);
+        tab.pageMedia = items;
+        if (mounted && identical(tab, _active)) setState(() {});
       case final PageLongPress press:
-        unawaited(_showLinkMenu(press));
+        if (identical(tab, _active)) unawaited(_showLinkMenu(press));
       case null:
         break;
     }
@@ -171,14 +290,18 @@ class _BrowserPageState extends State<BrowserPage> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
-  /// Dosya bağlantısı: ayara göre seçenek sorar veya doğrudan indirir.
-  Future<void> _offerDownload(Uri url, {bool asMedia = false}) async {
+  Future<void> _offerDownload(
+    Uri url, {
+    _BrowserTab? tab,
+    bool asMedia = false,
+  }) async {
+    final sourceTab = tab ?? _active;
     if (!_app.settings.askBeforeDownload && !asMedia) {
       try {
         await _app.addFromBrowser(
           url,
-          page: _current,
-          userAgent: _desktopMode ? desktopUserAgent : null,
+          page: sourceTab.current,
+          userAgent: sourceTab.desktopMode ? desktopUserAgent : null,
         );
         _snack('İndirme başladı');
       } on DownloadException catch (e) {
@@ -190,21 +313,24 @@ class _BrowserPageState extends State<BrowserPage> {
     await DownloadSheet.show(
       context,
       url: url,
-      page: _current,
-      title: asMedia ? _title : null,
+      page: sourceTab.current,
+      title: asMedia ? sourceTab.title : null,
       asMedia: asMedia,
-      userAgent: _desktopMode ? desktopUserAgent : null,
+      userAgent: sourceTab.desktopMode ? desktopUserAgent : null,
     );
   }
 
   void _load(Uri url) {
+    final tab = _active;
     setState(() {
-      _showHome = false;
-      _current = url;
+      tab.showHome = false;
+      tab.current = url;
+      tab.pageMedia = const [];
       _address.text = url.toString();
     });
     _addressFocus.unfocus();
-    unawaited(_web.loadRequest(url));
+    unawaited(tab.controller.loadRequest(url));
+    _persistTabs();
   }
 
   void _submitAddress(String text) {
@@ -213,37 +339,148 @@ class _BrowserPageState extends State<BrowserPage> {
   }
 
   Future<void> _goBack() async {
-    if (await _web.canGoBack()) {
-      await _web.goBack();
-    } else if (!_showHome) {
-      setState(() => _showHome = true);
+    final tab = _active;
+    if (await tab.controller.canGoBack()) {
+      await tab.controller.goBack();
+    } else if (!tab.showHome) {
+      setState(() => tab.showHome = true);
+      _persistTabs();
     }
   }
 
   Future<void> _wipeSession() async {
-    await _web.clearCache();
-    await _web.clearLocalStorage();
+    await _active.controller.clearCache();
+    await _active.controller.clearLocalStorage();
     await _app.bridge.clearBrowserData(cookies: true, storage: true);
     await _app.deleteCookieFiles();
   }
 
-  Future<void> _toggleIncognito() async {
-    if (_incognito) {
+  Future<void> _closeTab(int index) async {
+    final closing = _tabs[index];
+    final wasLastPrivate =
+        closing.incognito &&
+        _tabs.where((t) => t.incognito).length == 1;
+    setState(() {
+      _tabs.removeAt(index);
+      if (_tabs.isEmpty) {
+        _createTab(select: true, persist: false);
+      } else if (_activeIndex >= _tabs.length) {
+        _activeIndex = _tabs.length - 1;
+      }
+      _syncAddressBar();
+    });
+    if (wasLastPrivate) {
       await _wipeSession();
-      _snack('Gizli mod kapandı; bu oturumun çerezleri ve verileri silindi');
-    } else {
-      _snack(
-        'Gizli mod: geçmiş kaydedilmez, kapatınca çerezler ve site verileri '
-        'silinir',
-      );
+      _snack('Gizli sekme kapandı; paylaşılan WebView çerez ve önbelleği silindi');
     }
-    if (mounted) setState(() => _incognito = !_incognito);
+    _persistTabs();
+  }
+
+  Future<void> _openTabSwitcher() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                child: Row(
+                  children: [
+                    Text(
+                      'Sekmeler (${_tabs.length})',
+                      style: Theme.of(sheetContext).textTheme.titleMedium,
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      icon: const Icon(Icons.add),
+                      label: const Text('Yeni'),
+                      onPressed: () {
+                        Navigator.pop(sheetContext);
+                        setState(() {
+                          _createTab(select: true);
+                          _syncAddressBar();
+                        });
+                      },
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.visibility_off_outlined),
+                      label: const Text('Gizli'),
+                      onPressed: () {
+                        Navigator.pop(sheetContext);
+                        setState(() {
+                          _createTab(incognito: true, select: true);
+                          _syncAddressBar();
+                        });
+                        _snack(
+                          'Uyarı: Android WebView çerez havuzunu sekmeler '
+                          'arasında paylaşır. Gizli sekme geçmişe yazılmaz ve '
+                          'kapatınca çerezler temizlenir.',
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              for (var i = 0; i < _tabs.length; i++)
+                ListTile(
+                  selected: i == _activeIndex,
+                  leading: Icon(
+                    _tabs[i].incognito
+                        ? Icons.visibility_off_outlined
+                        : Icons.tab,
+                  ),
+                  title: Text(
+                    _tabs[i].showHome
+                        ? (_tabs[i].incognito
+                              ? 'Gizli başlangıç'
+                              : 'Başlangıç sayfası')
+                        : (_tabs[i].title.isNotEmpty
+                              ? _tabs[i].title
+                              : _tabs[i].current.toString()),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: _tabs[i].showHome
+                      ? null
+                      : Text(
+                          _tabs[i].current?.host ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    setState(() {
+                      _activeIndex = i;
+                      _syncAddressBar();
+                    });
+                  },
+                  trailing: IconButton(
+                    tooltip: 'Sekmeyi kapat',
+                    icon: const Icon(Icons.close),
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      unawaited(_closeTab(i));
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _toggleDesktop() async {
-    setState(() => _desktopMode = !_desktopMode);
-    await _web.setUserAgent(_desktopMode ? desktopUserAgent : null);
-    if (!_showHome) await _web.reload();
+    final tab = _active;
+    setState(() => tab.desktopMode = !tab.desktopMode);
+    await tab.controller.setUserAgent(
+      tab.desktopMode ? desktopUserAgent : null,
+    );
+    if (!tab.showHome) await tab.controller.reload();
   }
 
   Future<void> _openHistory({required bool bookmarks}) async {
@@ -257,6 +494,7 @@ class _BrowserPageState extends State<BrowserPage> {
     if (!mounted) return;
     final link = press.link;
     final image = press.image;
+    final tab = _active;
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -291,6 +529,17 @@ class _BrowserPageState extends State<BrowserPage> {
                   },
                 ),
                 ListTile(
+                  leading: const Icon(Icons.tab),
+                  title: const Text('Yeni sekmede aç'),
+                  onTap: () {
+                    close();
+                    setState(() {
+                      _createTab(initialUrl: link, select: true);
+                      _syncAddressBar();
+                    });
+                  },
+                ),
+                ListTile(
                   leading: const Icon(Icons.download),
                   title: const Text('Bağlantıyı indir'),
                   onTap: () {
@@ -299,7 +548,7 @@ class _BrowserPageState extends State<BrowserPage> {
                       DownloadSheet.show(
                         context,
                         url: link,
-                        page: _current,
+                        page: tab.current,
                         title: press.text,
                         asMedia: isMediaSupported && isLikelyMediaUrl(link),
                       ),
@@ -352,7 +601,7 @@ class _BrowserPageState extends State<BrowserPage> {
                   onTap: () {
                     close();
                     unawaited(
-                      DownloadSheet.show(context, url: image, page: _current),
+                      DownloadSheet.show(context, url: image, page: tab.current),
                     );
                   },
                 ),
@@ -365,71 +614,172 @@ class _BrowserPageState extends State<BrowserPage> {
 
   Future<void> _addPaused(Uri link) async {
     try {
-      await _app.addFromBrowser(link, page: _current, paused: true);
+      await _app.addFromBrowser(link, page: _active.current, paused: true);
       _snack('İndirme listesine eklendi');
     } on DownloadException catch (e) {
       _snack(e.message);
     }
   }
 
-  /// İndir düğmesi: sayfanın videosu ve sayfada bulunan doğrudan medya dosyaları.
+  /// İndir düğmesi: sayfanın videosu ve sayfada bulunan doğrudan medya dosyaları
+  /// için çoklu seçim ve tek dokunuşla kuyruğa ekleme.
   Future<void> _showPageDownloads() async {
-    final page = _current;
-    if (page == null || _showHome) return;
-    final media = _pageMedia;
+    final tab = _active;
+    final page = tab.current;
+    if (page == null || tab.showHome) return;
+    final media = tab.pageMedia;
     if (media.isEmpty) {
-      await _offerDownload(page, asMedia: isMediaSupported);
+      await _offerDownload(page, tab: tab, asMedia: isMediaSupported);
       return;
     }
+    final selected = <int>{};
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            if (isMediaSupported)
-              ListTile(
-                leading: const Icon(Icons.smart_display_outlined),
-                title: const Text('Sayfadaki videoyu indir'),
-                subtitle: const Text('Kalite seçerek, sesle birlikte'),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  unawaited(_offerDownload(page, asMedia: true));
-                },
-              ),
-            for (final item in media)
-              ListTile(
-                leading: Icon(
-                  item.isAudio ? Icons.audiotrack : Icons.movie_outlined,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isMediaSupported)
+                ListTile(
+                  leading: const Icon(Icons.smart_display_outlined),
+                  title: const Text('Sayfadaki videoyu indir'),
+                  subtitle: const Text('Kalite ve boyut önizlemesiyle'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    unawaited(_offerDownload(page, tab: tab, asMedia: true));
+                  },
                 ),
-                title: Text(
-                  item.url.pathSegments.lastOrNull ?? item.url.host,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              if (media.length > 1)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      Text(
+                        '${media.length} medya öğesi bulundu',
+                        style: Theme.of(sheetContext).textTheme.titleSmall,
+                      ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: () => setSheetState(() {
+                          if (selected.length == media.length) {
+                            selected.clear();
+                          } else {
+                            selected.addAll(
+                              List.generate(media.length, (i) => i),
+                            );
+                          }
+                        }),
+                        child: Text(
+                          selected.length == media.length
+                              ? 'Temizle'
+                              : 'Tümünü seç',
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                subtitle: Text(item.url.host),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  unawaited(_offerDownload(item.url));
-                },
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: media.length,
+                  itemBuilder: (_, index) {
+                    final item = media[index];
+                    final name =
+                        item.url.pathSegments.lastOrNull ?? item.url.host;
+                    return CheckboxListTile(
+                      value: selected.contains(index),
+                      secondary: Icon(
+                        item.isAudio ? Icons.audiotrack : Icons.movie_outlined,
+                      ),
+                      title: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(item.url.host),
+                      onChanged: (checked) => setSheetState(() {
+                        if (checked == true) {
+                          selected.add(index);
+                        } else {
+                          selected.remove(index);
+                        }
+                      }),
+                    );
+                  },
+                ),
               ),
-          ],
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(sheetContext),
+                      child: const Text('Kapat'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      icon: const Icon(Icons.download),
+                      label: Text(
+                        selected.isEmpty
+                            ? 'İlkini seç'
+                            : '${selected.length} öğeyi indir',
+                      ),
+                      onPressed: () {
+                        final chosen = selected.isEmpty
+                            ? [media.first]
+                            : [for (final i in selected) media[i]];
+                        Navigator.pop(sheetContext);
+                        unawaited(_downloadSelectedMedia(chosen, tab));
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
+  Future<void> _downloadSelectedMedia(
+    List<PageMedia> items,
+    _BrowserTab tab,
+  ) async {
+    if (items.length == 1) {
+      await _offerDownload(items.first.url, tab: tab);
+      return;
+    }
+    var added = 0;
+    for (final item in items) {
+      try {
+        await _app.addFromBrowser(
+          item.url,
+          page: tab.current,
+          userAgent: tab.desktopMode ? desktopUserAgent : null,
+        );
+        added++;
+      } on DownloadException {
+        // Geçersiz öğeyi atla, diğerleri kuyruğa eklensin.
+      }
+    }
+    _snack('$added medya öğesi kuyruğa eklendi');
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = context.watch<BrowserStore>();
-    final current = _current;
+    final tab = _active;
+    final current = tab.current;
     final bookmarked =
         current != null && store.isBookmarked(current.toString());
     final hasVideo =
-        !_showHome &&
+        !tab.showHome &&
         current != null &&
-        (_pageMedia.isNotEmpty || isLikelyMediaUrl(current));
+        (tab.pageMedia.isNotEmpty || isLikelyMediaUrl(current));
     final theme = Theme.of(context);
 
     return PopScope(
@@ -439,12 +789,14 @@ class _BrowserPageState extends State<BrowserPage> {
       },
       child: Scaffold(
         appBar: AppBar(
-          backgroundColor: _incognito ? theme.colorScheme.inverseSurface : null,
-          foregroundColor: _incognito
+          backgroundColor: tab.incognito
+              ? theme.colorScheme.inverseSurface
+              : null,
+          foregroundColor: tab.incognito
               ? theme.colorScheme.onInverseSurface
               : null,
           titleSpacing: 8,
-          leading: _incognito
+          leading: tab.incognito
               ? const Icon(Icons.visibility_off_outlined)
               : null,
           automaticallyImplyLeading: false,
@@ -458,7 +810,9 @@ class _BrowserPageState extends State<BrowserPage> {
             decoration: InputDecoration(
               isDense: true,
               filled: true,
-              hintText: 'Ara veya adres yazın',
+              hintText: tab.incognito
+                  ? 'Gizli arama veya adres'
+                  : 'Ara veya adres yazın',
               prefixIcon: Icon(
                 current?.isScheme('https') == true
                     ? Icons.lock_outline
@@ -479,16 +833,40 @@ class _BrowserPageState extends State<BrowserPage> {
           ),
           actions: [
             IconButton(
-              tooltip: _showHome ? 'Yenile' : 'Yenile',
+              tooltip: 'Sekmeler',
+              icon: Badge(
+                label: Text('${_tabs.length}'),
+                child: const Icon(Icons.tab),
+              ),
+              onPressed: () => unawaited(_openTabSwitcher()),
+            ),
+            IconButton(
+              tooltip: 'Yenile',
               icon: const Icon(Icons.refresh),
-              onPressed: _showHome ? null : () => unawaited(_web.reload()),
+              onPressed: tab.showHome
+                  ? null
+                  : () => unawaited(tab.controller.reload()),
             ),
             PopupMenuButton<String>(
               onSelected: (value) => unawaited(_onMenu(value)),
               itemBuilder: (_) => [
                 PopupMenuItem(
+                  value: 'new_tab',
+                  child: const ListTile(
+                    leading: Icon(Icons.add),
+                    title: Text('Yeni sekme'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'new_private',
+                  child: const ListTile(
+                    leading: Icon(Icons.visibility_off_outlined),
+                    title: Text('Yeni gizli sekme'),
+                  ),
+                ),
+                PopupMenuItem(
                   value: 'bookmark',
-                  enabled: !_showHome && current != null,
+                  enabled: !tab.showHome && current != null,
                   child: ListTile(
                     leading: Icon(
                       bookmarked ? Icons.bookmark : Icons.bookmark_border,
@@ -498,7 +876,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 ),
                 PopupMenuItem(
                   value: 'share',
-                  enabled: !_showHome && current != null,
+                  enabled: !tab.showHome && current != null,
                   child: const ListTile(
                     leading: Icon(Icons.share_outlined),
                     title: Text('Sayfayı paylaş'),
@@ -519,13 +897,8 @@ class _BrowserPageState extends State<BrowserPage> {
                   ),
                 ),
                 CheckedPopupMenuItem(
-                  value: 'incognito',
-                  checked: _incognito,
-                  child: const Text('Gizli mod'),
-                ),
-                CheckedPopupMenuItem(
                   value: 'desktop',
-                  checked: _desktopMode,
+                  checked: tab.desktopMode,
                   child: const Text('Masaüstü sitesi'),
                 ),
                 const PopupMenuItem(
@@ -540,21 +913,25 @@ class _BrowserPageState extends State<BrowserPage> {
           ],
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(2),
-            child: _progress < 100 && !_showHome
-                ? LinearProgressIndicator(value: _progress / 100, minHeight: 2)
+            child: tab.progress < 100 && !tab.showHome
+                ? LinearProgressIndicator(value: tab.progress / 100, minHeight: 2)
                 : const SizedBox(height: 2),
           ),
         ),
         body: Stack(
           children: [
-            Offstage(
-              offstage: _showHome,
-              child: WebViewWidget(controller: _web),
-            ),
-            if (_showHome) _StartPage(onOpen: _load),
+            for (var i = 0; i < _tabs.length; i++)
+              Offstage(
+                offstage: i != _activeIndex || _tabs[i].showHome,
+                child: WebViewWidget(
+                  key: ValueKey(_tabs[i].id),
+                  controller: _tabs[i].controller,
+                ),
+              ),
+            if (tab.showHome) _StartPage(onOpen: _load),
           ],
         ),
-        bottomNavigationBar: _showHome
+        bottomNavigationBar: tab.showHome
             ? null
             : BottomAppBar(
                 height: 56,
@@ -570,13 +947,13 @@ class _BrowserPageState extends State<BrowserPage> {
                     IconButton(
                       tooltip: 'İleri',
                       icon: const Icon(Icons.arrow_forward),
-                      onPressed: _canGoForward
-                          ? () => unawaited(_web.goForward())
+                      onPressed: tab.canGoForward
+                          ? () => unawaited(tab.controller.goForward())
                           : null,
                     ),
                     Badge(
-                      isLabelVisible: _pageMedia.isNotEmpty,
-                      label: Text('${_pageMedia.length}'),
+                      isLabelVisible: tab.pageMedia.isNotEmpty,
+                      label: Text('${tab.pageMedia.length}'),
                       child: IconButton.filled(
                         tooltip: 'Bu sayfadan indir',
                         icon: Icon(
@@ -595,7 +972,10 @@ class _BrowserPageState extends State<BrowserPage> {
                     IconButton(
                       tooltip: 'Başlangıç',
                       icon: const Icon(Icons.home_outlined),
-                      onPressed: () => setState(() => _showHome = true),
+                      onPressed: () {
+                        setState(() => tab.showHome = true);
+                        _persistTabs();
+                      },
                     ),
                   ],
                 ),
@@ -605,29 +985,43 @@ class _BrowserPageState extends State<BrowserPage> {
   }
 
   Future<void> _onMenu(String value) async {
-    final current = _current;
+    final tab = _active;
+    final current = tab.current;
     switch (value) {
+      case 'new_tab':
+        setState(() {
+          _createTab(select: true);
+          _syncAddressBar();
+        });
+      case 'new_private':
+        setState(() {
+          _createTab(incognito: true, select: true);
+          _syncAddressBar();
+        });
+        _snack(
+          'Uyarı: Android WebView çerez havuzunu paylaşır. Gizli sekme '
+          'geçmişe yazılmaz ve kapatınca veriler temizlenir.',
+        );
       case 'bookmark':
         if (current == null) return;
         final added = context.read<BrowserStore>().toggleBookmark(
           current.toString(),
-          _title,
+          tab.title,
         );
         _snack(added ? 'Kaydedildi' : 'Kayıtlılardan çıkarıldı');
       case 'share':
         if (current != null) {
-          await _app.bridge.shareText(current.toString(), subject: _title);
+          await _app.bridge.shareText(current.toString(), subject: tab.title);
         }
       case 'bookmarks':
         await _openHistory(bookmarks: true);
       case 'history':
         await _openHistory(bookmarks: false);
-      case 'incognito':
-        await _toggleIncognito();
       case 'desktop':
         await _toggleDesktop();
       case 'home':
-        setState(() => _showHome = true);
+        setState(() => tab.showHome = true);
+        _persistTabs();
     }
   }
 }
@@ -724,8 +1118,7 @@ class _StartPage extends StatelessWidget {
         const SizedBox(height: 16),
         Text(
           'İpucu: Bir bağlantıya veya görsele uzun basarak indirebilir, '
-          'paylaşabilir ya da kaydedebilirsiniz. Video sayfalarında alttaki '
-          'indir düğmesi kalite seçtirir.',
+          'yeni sekmede açabilir, paylaşabilir ya da kaydedebilirsiniz.',
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),

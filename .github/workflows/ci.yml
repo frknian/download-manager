@@ -10,12 +10,12 @@ permissions:
 
 jobs:
   core:
-    name: Çekirdek testleri (${{ matrix.os }})
+    name: Core tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -29,7 +29,7 @@ jobs:
         run: dart test --reporter=expanded
 
   app-macos:
-    name: Uygulama (macos)
+    name: App (macOS)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,24 +44,23 @@ jobs:
         run: flutter test
       - working-directory: app
         run: flutter build macos --release
-      # ditto, .app paketini ve framework bağlantılarını bozmadan sıkıştırır.
-      - name: Paketle
+      - name: Package
         run: |
           mkdir -p dist
           ditto -c -k --keepParent \
             app/build/macos/Build/Products/Release/download_manager.app \
-            dist/IndirmeYoneticisi-macos.zip
-      - name: Paketi aç ve çalıştır
+            dist/NJDownloaderManager-macos.zip
+      - name: Smoke test
         run: |
           mkdir -p smoke
-          ditto -x -k dist/IndirmeYoneticisi-macos.zip smoke
+          ditto -x -k dist/NJDownloaderManager-macos.zip smoke
           codesign --verify --deep --strict smoke/download_manager.app
           lipo -archs smoke/download_manager.app/Contents/MacOS/download_manager
           smoke/download_manager.app/Contents/MacOS/download_manager &
           pid=$!
           for i in $(seq 1 30); do
             nc -z 127.0.0.1 38765 && break
-            kill -0 "$pid" || { echo "Uygulama kapandı"; exit 1; }
+            kill -0 "$pid" || { echo "App exited unexpectedly"; exit 1; }
             sleep 1
           done
           nc -z 127.0.0.1 38765
@@ -70,11 +69,11 @@ jobs:
           kill "$pid"
       - uses: actions/upload-artifact@v4
         with:
-          name: download-manager-macos
-          path: dist/IndirmeYoneticisi-macos.zip
+          name: nj-downloader-manager-macos
+          path: dist/NJDownloaderManager-macos.zip
 
   app-windows:
-    name: Uygulama (windows)
+    name: App (Windows)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -89,15 +88,14 @@ jobs:
         run: flutter test
       - working-directory: app
         run: flutter build windows --release
-      # Flutter derlemesi VC++ çalışma zamanını içermez; temiz Windows'ta açılmaması için eklenir.
-      - name: VC++ çalışma zamanını ekle
+      - name: Bundle VC++ runtime
         shell: pwsh
         run: |
           $release = 'app/build/windows/x64/runner/Release'
           foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
             Copy-Item "$env:WINDIR/System32/$dll" $release
           }
-      - name: Eksik bağımlılık olmadığını doğrula
+      - name: Verify runtime dependencies
         shell: pwsh
         run: |
           $release = 'app/build/windows/x64/runner/Release'
@@ -109,73 +107,72 @@ jobs:
           foreach ($file in Get-ChildItem $release -File -Include *.exe, *.dll -Recurse) {
             $deps = & $dumpbin.FullName /dependents $file.FullName |
               Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim().ToLower() }
-            Write-Output "$($file.Name): $($deps -join ', ')"
             foreach ($dep in $deps) {
               if ($dep -match '^(msvcp|vcruntime|concrt|vccorlib)' -and $bundled -notcontains $dep) {
                 $missing += "$($file.Name) -> $dep"
               }
             }
           }
-          if ($missing) { throw "Pakette eksik: $($missing -join '; ')" }
-      - name: Paketle
+          if ($missing) { throw "Missing bundled DLLs: $($missing -join '; ')" }
+      - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist, staging | Out-Null
-          Copy-Item app/build/windows/x64/runner/Release staging/IndirmeYoneticisi -Recurse
-          Compress-Archive staging/IndirmeYoneticisi dist/IndirmeYoneticisi-windows.zip
-      - name: Paketi aç ve çalıştır
+          Copy-Item app/build/windows/x64/runner/Release staging/NJDownloaderManager -Recurse
+          Compress-Archive staging/NJDownloaderManager dist/NJDownloaderManager-windows.zip
+      - name: Smoke test
         shell: pwsh
         run: |
-          Expand-Archive dist/IndirmeYoneticisi-windows.zip smoke
-          $app = Start-Process smoke/IndirmeYoneticisi/download_manager.exe -PassThru
+          Expand-Archive dist/NJDownloaderManager-windows.zip smoke
+          $app = Start-Process smoke/NJDownloaderManager/download_manager.exe -PassThru
           $listening = $false
           foreach ($i in 1..30) {
-            if ($app.HasExited) { throw "Uygulama kapandı, çıkış kodu $($app.ExitCode)" }
+            if ($app.HasExited) { throw "App exited with code $($app.ExitCode)" }
             try {
               [Net.Sockets.TcpClient]::new('127.0.0.1', 38765).Dispose()
               $listening = $true
               break
             } catch { Start-Sleep 1 }
           }
-          if (-not $listening) { throw 'Yakalama sunucusu açılmadı' }
+          if (-not $listening) { throw 'Capture server did not start' }
           Start-Sleep 5
-          if ($app.HasExited) { throw "Uygulama kapandı, çıkış kodu $($app.ExitCode)" }
+          if ($app.HasExited) { throw "App exited with code $($app.ExitCode)" }
           Stop-Process $app
       - uses: actions/upload-artifact@v4
         with:
-          name: download-manager-windows
-          path: dist/IndirmeYoneticisi-windows.zip
+          name: nj-downloader-manager-windows
+          path: dist/NJDownloaderManager-windows.zip
 
-  # Kurulum belgesindeki winget yolunu dener. Dış servislere bağlı olduğu için sürümü engellemez.
-  media-windows:
-    name: Windows video araçları
-    runs-on: windows-latest
-    continue-on-error: true
+  app-linux:
+    name: App (Linux)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: winget ile kur
-        shell: pwsh
+      - working-directory: app
+        run: flutter pub get
+      - working-directory: app
+        run: flutter analyze
+      - working-directory: app
+        run: flutter build linux --release
+      - name: Package
         run: |
-          winget install --id yt-dlp.yt-dlp -e --disable-interactivity --accept-source-agreements --accept-package-agreements
-          foreach ($dir in "$env:LOCALAPPDATA/Microsoft/WinGet/Links", "$env:ProgramFiles/WinGet/Links") {
-            Write-Output "== $dir"
-            if (Test-Path $dir) { Get-ChildItem $dir | Select-Object -ExpandProperty Name }
-          }
-      - working-directory: packages/dm_core
-        run: dart pub get
-      - name: MP3'e dönüştür
-        working-directory: packages/dm_core
-        shell: pwsh
-        run: |
-          dart run bin/cli.dart https://www.w3schools.com/html/mov_bbb.mp4 --media mp3 -o out
-          if ($LASTEXITCODE -ne 0) { throw "CLI çıkış kodu $LASTEXITCODE" }
-          Get-ChildItem out -Recurse | Select-Object FullName, Length
+          mkdir -p dist staging
+          cp -r app/build/linux/x64/release/bundle staging/NJDownloaderManager
+          tar -czf dist/NJDownloaderManager-linux.tar.gz -C staging NJDownloaderManager
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nj-downloader-manager-linux
+          path: dist/NJDownloaderManager-linux.tar.gz
 
   extension:
-    name: Chrome eklentisi
+    name: Browser extension (Chrome/Brave/Edge)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -184,19 +181,19 @@ jobs:
           node-version: 22
       - working-directory: extension
         run: npm test
-      - name: Paketle
+      - name: Package
         run: |
           mkdir -p dist
-          (cd extension && zip -r ../dist/IndirmeYoneticisi-chrome-eklentisi.zip . -x 'test/*' 'package.json' 'node_modules/*')
+          (cd extension && zip -r ../dist/NJDownloaderManager-extension.zip . -x 'test/*' 'package.json' 'node_modules/*')
       - uses: actions/upload-artifact@v4
         with:
-          name: download-manager-extension
-          path: dist/IndirmeYoneticisi-chrome-eklentisi.zip
+          name: nj-downloader-manager-extension
+          path: dist/NJDownloaderManager-extension.zip
 
   release:
-    name: Sürümü yayınla
+    name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [core, app-macos, app-windows, extension]
+    needs: [core, app-macos, app-windows, app-linux, extension]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -206,10 +203,10 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Sürüm oluştur
+      - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.zip \
-            --title "İndirme Yöneticisi $GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.tar.gz \
+            --title "NJ Downloader Manager $GITHUB_REF_NAME" \
             --notes-file .github/release-notes.md

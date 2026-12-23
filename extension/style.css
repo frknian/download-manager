@@ -1,18 +1,35 @@
 :root {
   color-scheme: light dark;
-  font: 14px/1.45 system-ui, sans-serif;
+  font: 14px/1.45 system-ui, -apple-system, sans-serif;
+  --brand: #D92335;
+  --brand-hover: #B81A2A;
 }
 body { margin: 0; padding: 16px; }
-body.popup { width: 280px; }
-h1 { font-size: 16px; margin: 0 0 12px; }
+body.popup { width: 300px; }
+header.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+header.brand img { border-radius: 6px; }
+h1 { font-size: 15px; margin: 0; font-weight: 700; }
 label { display: block; margin: 12px 0 4px; font-weight: 600; }
-label.row { display: flex; gap: 8px; align-items: center; font-weight: 400; }
+label.row { display: flex; gap: 8px; align-items: center; font-weight: 400; margin-top: 10px; }
 input[type="text"], input[type="password"], input[type="number"] {
   box-sizing: border-box; width: 100%; padding: 8px; font: inherit;
   border: 1px solid #888; border-radius: 6px; background: transparent; color: inherit;
 }
+input[type="checkbox"] { accent-color: var(--brand); }
 button { margin-top: 12px; padding: 8px 12px; font: inherit; border-radius: 6px; border: 1px solid #888; cursor: pointer; background: transparent; color: inherit; }
-button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+button.primary { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; width: 100%; }
+button.primary:hover { background: var(--brand-hover); }
+.status-row { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 4px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #888; flex: none; }
+.dot[data-state="ok"] { background: #2E9E5B; }
+.dot[data-state="bad_token"] { background: #E08A00; }
+.dot[data-state="offline"] { background: var(--brand); }
+.queue { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(128,128,128,.3); }
+.counts { font-size: 12px; opacity: .85; margin-bottom: 6px; }
+.task-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.task-name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.progress { height: 5px; border-radius: 99px; background: rgba(128,128,128,.25); overflow: hidden; margin-top: 3px; }
+.progress-fill { height: 100%; background: var(--brand); }
 p.hint { margin: 8px 0 0; opacity: .75; font-size: 12px; }
-#status { margin-top: 12px; min-height: 20px; }
+#status { min-height: 18px; }
 main { max-width: 480px; }

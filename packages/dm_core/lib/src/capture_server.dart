@@ -19,12 +19,13 @@ class CaptureRequest {
 /// Herhangi bir web sitesi tarayıcı üzerinden localhost'a istek gönderebildiği
 /// için istekler şu sırayla süzülür:
 /// 1. `Host` loopback olmalı (DNS rebinding'e karşı).
-/// 2. `Origin` varsa `chrome-extension://` olmalı (web sayfalarını eler).
+/// 2. `Origin` varsa `chrome-extension://` veya `edge-extension://` olmalı (web sayfalarını eler).
 /// 3. `X-DM-Token` eşleştirme anahtarıyla aynı olmalı (diğer yerel süreçler için).
 class CaptureServer {
   CaptureServer({
     required this.token,
     required this.onRequest,
+    this.onStatus,
     this.port = defaultPort,
   }) {
     if (token.length < 16) {
@@ -41,6 +42,9 @@ class CaptureServer {
 
   /// İstek kabul edilince çağrılır.
   final FutureOr<void> Function(CaptureRequest request) onRequest;
+
+  /// `GET /status` çağrıldığında kuyruk/ilerleme özetini döndürür.
+  final FutureOr<Map<String, Object?>> Function()? onStatus;
 
   HttpServer? _server;
   StreamSubscription<HttpRequest>? _subscription;
@@ -87,7 +91,10 @@ class CaptureServer {
         return await _reply(response, HttpStatus.forbidden, 'host_not_allowed');
       }
       final origin = request.headers.value('origin');
-      if (origin != null && !origin.startsWith('chrome-extension://')) {
+      final originAllowed = origin == null ||
+          origin.startsWith('chrome-extension://') ||
+          origin.startsWith('edge-extension://');
+      if (!originAllowed) {
         return await _reply(
             response, HttpStatus.forbidden, 'origin_not_allowed');
       }
@@ -112,6 +119,21 @@ class CaptureServer {
       final path = request.uri.path;
       if (request.method == 'GET' && path == '/ping') {
         return await _reply(response, HttpStatus.ok, 'ok');
+      }
+      if (request.method == 'GET' && path == '/status') {
+        final payload = await (onStatus?.call() ??
+            const {
+              'active': 0,
+              'queued': 0,
+              'completed': 0,
+              'failed': 0,
+              'totalSpeedBytes': 0,
+              'tasks': <Object>[],
+            });
+        response.statusCode = HttpStatus.ok;
+        response.headers.contentType = ContentType.json;
+        response.write(jsonEncode({'status': 'ok', ...payload}));
+        return await response.close();
       }
       if (request.method == 'POST' && path == '/download') {
         return await _handleDownload(request);

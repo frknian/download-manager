@@ -16,6 +16,7 @@ class ProbeResult {
     this.etag,
     this.lastModified,
     this.contentType,
+    this.contentDisposition,
   });
 
   final Uri originalUri;
@@ -32,9 +33,16 @@ class ProbeResult {
   final String? etag;
   final String? lastModified;
   final String? contentType;
+  final String? contentDisposition;
 
   /// Parçalı indirme ve kesintisiz devam ancak bu durumda mümkündür.
   bool get supportsSegments => acceptsRanges && size != null && size! > 0;
+
+  /// Yanıt başlıkları uzantısız da olsa indirilebilir dosya gösteriyor mu?
+  bool get isDownloadable => isDownloadableResponse(
+        contentType: contentType,
+        contentDisposition: contentDisposition,
+      );
 }
 
 /// [uri] yalnızca http/https olabilir.
@@ -204,6 +212,7 @@ ProbeResult _result(
     etag: headers.value(HttpHeaders.etagHeader),
     lastModified: headers.value(HttpHeaders.lastModifiedHeader),
     contentType: headers.contentType?.mimeType,
+    contentDisposition: headers.value('content-disposition'),
   );
 }
 
