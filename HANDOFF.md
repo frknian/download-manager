@@ -1,7 +1,7 @@
 # HANDOFF — NJ Downloader Manager
 
 **Date:** 2026-12-23
-**Current version:** `1.2.1+4` (tag target: `v1.2.1`; `v1.2.0` preserved)
+**Current version:** `1.2.5+2008` (release tag: `v1.2.5`, app source commit: `3cdc5be`; older tags `v1.0.0`–`v1.2.4` preserved)
 **Repository:** `https://github.com/frknian/download-manager`
 
 ## Latest Decisions
@@ -50,15 +50,20 @@
 - Not tested in this run: Physical Android Galaxy S25 runtime testing, Windows/Linux live GUI interaction.
 - Note on future permanent signing: No Android release keystore secret exists in GitHub repo secrets. Adding a permanent release keystore requires user approval & secrets setup (`KEYSTORE_BASE64`, passwords, alias); note that switching from debug key to release key causes signature mismatch on existing installs.
 
-## Security Audit & v1.2.2 Status (2026-12-23)
-- See `SECURITY_AUDIT.md` for full threat model, findings, fixes, and limitations.
-- Verified local vs CI `v1.2.1` debug cert mismatch (`39:40:67:...` vs `48:10:EA:...`) explaining S25 `"Uygulama yüklenmedi"` (hypothesis pending device `adb logcat`).
-- Permanent NJ release keystore created (user-approved) outside repo (`~/.config/nj-downloader-signing/`, `0700`/`0600`, FileVault On; note: move `recovery.txt` to password manager/encrypted backup). Public cert SHA-256: `dc6734aca2216a4e62bab9e7f8a93565bb4b57f13503d462029d3e414f716b57`.
-- Verified `1.2.2+2005` permanently signed standalone APK artifact (CI run `51417096903`, `upload_to_release=false`):
-  - SHA-256: `c58dac840c1398b7b9933218cc03d003478e65d07fb0fb94a596174332399091` (`154M`, `versionCode=2005`, `versionName=1.2.2`, `minSdk=24`, `targetSdk=36`)
-  - Passed `zipalign -c -P 16 -v 4`, `apksigner verify` (v2, permanent NJ cert), `aapt dump badging`, and ELF 16KB check (0 misaligned).
-- `v1.2.2` desktop CI (`51415024220`): 5/7 green; `macos-latest` runner pool queued/cancelled. Public `v1.2.2` release not yet created; APK upload held pending gate confirmation.
-- **Not verified:** Physical Galaxy S25 install/runtime, hosted Android emulator smoke, OSV/Gradle CVE/SBOM scan.
+## v1.2.5 Release & Security Gate Complete (2026-12-23)
+- See `SECURITY_AUDIT.md` for full threat model, findings (SEC-01–SEC-10), fixes, and limitations.
+- **GitHub Release:** `https://github.com/frknian/download-manager/releases/tag/v1.2.5` (7 assets, no `--clobber`):
+  - `NJDownloaderManager-macos.zip` (`20,644,905` B, SHA-256 `daaccf906f0f3cc9723be5edb2d5e1a6e0c553a5f9c52090a52221d335c07751`) — built/codesigned/smoke-tested locally from `3cdc5be` (universal `x86_64 arm64`, `HTTP 401` on `127.0.0.1:38765/status`) and installed to `/Applications/download_manager.app` (`1.2.5`, `2008`, user data in `~/Library/Application Support/dev.dmapp.downloadManager` preserved).
+  - `NJDownloaderManager-windows.zip` (`13,474,493` B, SHA-256 `c3d4283ad689bc498e92759235492d0fb512c1beb5dc3111d370252a08fc43d7`) — CI run `51426330562`.
+  - `NJDownloaderManager-linux.tar.gz` (`10,789,437` B, SHA-256 `a79b2386f306208ab832506f6e82355a6b9a92d0568994e70fc389315935a3a3`) — CI run `51426330562`.
+  - `NJDownloaderManager-extension.zip` (`28,701` B, SHA-256 `c909ad528da3cf13045bb14faa829fa9dda36b013c4b3c59fa5cbd01331f754f`) — CI run `51426330562` (`0` runtime deps).
+  - `nj-downloader-manager-sbom.cdx.json` (`33,466` B, SHA-256 `a40263c6094744b05221d0121ca0628eb6b52fb8aec5892d4d6a9a28e14b0a17`) — CI run `51426330562` (CycloneDX 1.5, 196 components; pinned `OSV-Scanner v2.8.1` = **0 findings** across Dart Pub + Gradle Maven after patching 29 transitive Maven CVEs).
+  - `NJDownloaderManager-android-arm64-release.apk` (`161,614,108` B, SHA-256 `3811907a2636093dc0e380b7649b283542c5702bfbc241d2696d9c9f56bf543d`) & `.sha256` (`112` B) — CI `android-apk.yml` run `51431441481` (`90aec75`, identical `app/`/`packages/`/`extension/` source to `3cdc5be`). Permanent NJ RSA 4096 cert (`dc6734aca2216a4e62bab9e7f8a93565bb4b57f13503d462029d3e414f716b57`), `versionCode=2008`, `versionName=1.2.5`, `zipalign -c -P 16 -v 4` OK, ELF 16KB 0 misaligned, hosted API 35 x86_64 emulator smoke **`RUNNING_PID=2127` / `ANDROID_API35_SMOKE=PASS`**.
+- **CI harness fix (`90aec75`):** Extracted `reactivecircus/android-emulator-runner@v2` smoke steps into `.github/scripts/android-smoke.sh` because the action runs each script line in a separate `sh -c` process (causing `PID` to be dropped in `51426330562`).
+- **Not verified:** Physical Galaxy S25 install & runtime test, Windows/Linux live GUI interaction, binary `.zip.so` interiors (`libpython.zip.so`, `libffmpeg.zip.so`) not auto-indexed by OSV-Scanner.
+- **User follow-up reminders:**
+  - Move plaintext `~/.config/nj-downloader-signing/recovery.txt` (`0600`, FileVault On) into a password manager or encrypted offline backup.
+  - Switching from an earlier debug-signed APK to the permanent NJ release key cannot upgrade in place; back up any needed downloads/history before reinstalling.
 
 ## Next Single Step
-Once GitHub `macos-latest` queue clears, rerun cancelled macOS jobs on `51415024220`, verify `v1.2.2` release creation, optionally run OSV/SBOM + hosted Android install smoke, and upload the verified `c58dac84...` APK (without `--clobber`).
+Optionally update the `devbyfrkan-world` catalog entry to `v1.2.5` (not touched in this session) and perform a real Galaxy S25 install/runtime check using the public `v1.2.5` APK URL.
