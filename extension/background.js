@@ -9,7 +9,7 @@ async function getConfig() {
 chrome.runtime.onInstalled.addListener((details) => {
   chrome.contextMenus.create({
     id: MENU_ID,
-    title: "Download with NJ Downloader Manager",
+    title: "Download with NEJDownloader",
     contexts: ["link", "image", "video", "audio"],
   });
   if (details.reason === "install") chrome.runtime.openOptionsPage();

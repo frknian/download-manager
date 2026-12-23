@@ -1,30 +1,32 @@
 <p align="center">
-  <img src="app/assets/logo/logo.svg" alt="NJ Downloader Manager logosu" width="96" height="96">
+  <img src="app/assets/logo/logo.svg" alt="NEJDownloader logosu" width="96" height="96">
 </p>
 
-# NJ Downloader Manager (Türkçe Özet)
+# NEJDownloader (Türkçe Özet)
 
 İngilizce tam dokümantasyon için [README.md](README.md) dosyasına bakın.
 
-Parçalı, duraklatılabilir ve çökmeden kurtulabilen; torrent, video/ses, Android yerleşik tarayıcı ve Chrome/Brave/Edge MV3 eklentisi destekli indirme yöneticisi.
+Parçalı, duraklatılabilir ve çökmeden kurtulabilen; torrent, video/ses, Google varsayılan yerleşik tarayıcı, yerel reklam engelleyici, tam beyaz/siyah tema ve Chrome/Brave/Edge MV3 eklentisi destekli indirme yöneticisi.
 
 ## İndirme
 
 [Son sürüm sayfasından](https://github.com/frknian/download-manager/releases/latest) uygun paketi indirin:
 
-- macOS: `NJDownloaderManager-macos.zip`
-- Windows 10/11 (64 bit): `NJDownloaderManager-windows.zip`
-- Linux (x64): `NJDownloaderManager-linux.tar.gz`
-- Android arm64 (**test/sideload, debug-imzalı**): `NJDownloaderManager-android-arm64-debug-signed.apk` (+ `.sha256`) — GitHub Actions üzerinde `Flutter 3.47.9` ile derlenip `apksigner` ve `aapt` ile doğrulandı; fiziksel cihazda henüz test edilmedi. İleride kalıcı imza anahtarıyla yayınlanırsa güncelleme yerine yeniden kurulum gerekir.
-- Chrome / Brave / Edge eklentisi (MV3): `NJDownloaderManager-extension.zip`
+- macOS (universal): `NEJDownloader-macos.zip`
+- Windows 10/11 (64 bit): `NEJDownloader-windows.zip`
+- Linux (x64): `NEJDownloader-linux.tar.gz`
+- Android arm64 (**kalıcı imzalı, standalone**): `NEJDownloader-android-arm64-release.apk` (+ `.sha256`) — RSA 4096 kalıcı sertifikayla (`dc6734ac...`) imzalandı, hosted Android API 35 `x86_64` emülatörde temiz kurulum/açılış geçti; fiziksel Galaxy S25'te henüz test edilmedi. Eski debug-imzalı sürüm üzerine yerinde güncellenemez; yeniden kurulum öncesi veriyi yedekleyin.
+- Chrome / Brave / Edge eklentisi (MV3): `NEJDownloader-extension.zip`
+- CycloneDX 1.5 SBOM: `nejdownloader-sbom.cdx.json`
 
-## Öne Çıkanlar
+## Öne Çıkanlar (v1.3.0)
 
-- **Yeni marka ve kırmızı logo:** `#D92335` kırmızı zeminli özgün **NJ** monogramı ve aşağı yönlü indirme oku. Mevcut paket kimlikleri ve kayıtlı kullanıcı verileri korunur.
-- **İndirme motoru:** 16 parçaya kadar paralel Range indirme, SHA-256 doğrulama, toplu URL yapıştırma, kategori filtreleme, yinelenen bağlantı uyarısı, uzantısız dosya (`Content-Type`/`Content-Disposition`) algılama, hız/ETA ve güvenli geri deneme.
-- **Tarayıcı eklentisi:** `127.0.0.1` + `Host`/`Origin`/`X-DM-Token` güvenliği, minimum izinler (`downloads`, `contextMenus`, `storage`), canlı kuyruk ve ilerleme (`/status`), uygulama kapalıyken tarayıcı indirmesini koruma.
-- **Mobil tarayıcı (Android):** Çoklu sekme, normal sekmeleri geri yükleme, dürüst gizli sekme uyarısı (WebView ortak çerez havuzu), uzantısız indirme algılama ve çoklu medya seçimi.
-- **Instagram hikayeleri:** Varsayılan **oturumsuz dene** kipi eklendi; mevcut **oturumlu** kip isteğe bağlı olarak korunur. 23 Aralık 2026 canlı kontrolünde Instagram herkese açık `@instagram` hesabında dahi giriş zorunlu tutmuştur; oturumsuz erişim garanti edilmez.
+- **Yeni marka ve kırmızı logo:** `#D92335` kırmızı zeminli özgün **NEJ** monogramı ve beyaz indirme oku. Mevcut paket kimlikleri, repo slug'ı (`frknian/download-manager`) ve kullanıcı verileri korunur.
+- **Saf Beyaz / Saf Siyah / Sistem Tema:** Ayarlar'dan **Sistem**, **Açık** (`#FFFFFF`) veya **Koyu** (`#000000`) görünüm seçimi.
+- **Google Varsayılan Tarayıcı & Yerel AdBlocker:** Android'in yerel Chromium tabanlı WebView motoruyla (Google Chrome uygulamasından bağımsız) Google arama varsayılan başlangıç ekranı, çoklu sekme, gizli sekme uyarısı, yerel reklam/izleyici engelleyici ve site bazlı istisnalar.
+- **Tüm Medya Algılama Alt Paneli:** Video, ses, anlamlı görsel (`>=200px`), doğrudan dosya ve dinamik `fetch`/`XHR` adayları; DRM'siz HLS (`.m3u8`) / DASH (`.mpd`) çözünürlük grupları (`1080p`/`720p`/`480p`), gerçek/tahmin/bilinmiyor boyut, ayrı ses+video uyarısı, DRM güvenli ret, öğe başına kırmızı **İndir**, **Önizle**, **Paylaş**, **Kaydet** ve toplu kuyruğa ekleme.
+- **Story sekmesi kaldırıldı:** Eski `settings.json` anahtarları çökme olmadan göç ettirilir.
+- **Güvenlik:** `v1.2.5` OSV-Scanner v2.8.1 kapısı, `android:allowBackup="false"`, daraltılmış `FileProvider` ve çapraz köken/`https://`→`http://` kimlik bilgisi temizleme korundu.
 
 ## Lisans
 

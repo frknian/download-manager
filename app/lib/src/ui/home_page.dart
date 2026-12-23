@@ -13,7 +13,6 @@ import 'download_detail.dart';
 import 'download_tile.dart';
 import 'logo.dart';
 import 'settings_page.dart';
-import 'story_page.dart';
 
 /// İndirme listesinin süzgeci.
 enum DownloadFilter {
@@ -37,8 +36,8 @@ enum DownloadFilter {
   };
 }
 
-/// Uygulama içi tarayıcı ve hikaye indirici yalnızca Android'de: WebView eklentisi
-/// Windows ve Linux'u desteklemiyor, masaüstünde Chrome eklentisi var.
+/// Uygulama içi tarayıcı yalnızca Android'de: WebView eklentisi Windows ve
+/// Linux'u desteklemiyor, masaüstünde tarayıcı eklentisi var.
 bool get mobileFeatures => Platform.isAndroid;
 
 /// Bu genişliğin üstünde liste + yan panel gösterilir.
@@ -118,7 +117,7 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       body: IndexedStack(
         index: _tab,
-        children: [_downloads(context), const BrowserPage(), const StoryPage()],
+        children: [_downloads(context), const BrowserPage()],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
@@ -136,11 +135,6 @@ class _HomePageState extends State<HomePage> {
           const NavigationDestination(
             icon: Icon(Icons.public),
             label: 'Tarayıcı',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.auto_stories_outlined),
-            selectedIcon: Icon(Icons.auto_stories),
-            label: 'Hikayeler',
           ),
         ],
       ),
@@ -205,7 +199,7 @@ class _HomePageState extends State<HomePage> {
                 ),
                 onChanged: (value) => setState(() => _query = value),
               )
-            : const Text('NJ Downloader Manager'),
+            : const Text('NEJDownloader'),
         actions: [
           IconButton(
             tooltip: _searching ? 'Aramayı kapat' : 'Ara',

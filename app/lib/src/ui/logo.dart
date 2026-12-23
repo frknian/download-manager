@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 
-/// NJ Downloader Manager markası için ana renkler.
+/// NEJDownloader markası için ana renkler.
 class BrandColors {
   const BrandColors._();
 
   static const Color primary = Color(0xFFD92335);
   static const Color gradientTop = Color(0xFFE52D40);
   static const Color gradientBottom = Color(0xFF9E1322);
-  static const Color darkSurface = Color(0xFF161114);
+  static const Color pureWhite = Color(0xFFFFFFFF);
+  static const Color pureBlack = Color(0xFF000000);
+  static const Color darkSurface = Color(0xFF101012);
+  static const Color lightSurface = Color(0xFFF5F5F7);
   static const Color accentLight = Color(0xFFFFD6DA);
 }
 
@@ -20,7 +23,7 @@ class AppLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: 'NJ Downloader Manager logosu',
+      label: 'NEJDownloader logosu',
       image: true,
       child: SizedBox.square(
         dimension: size,
@@ -30,9 +33,9 @@ class AppLogo extends StatelessWidget {
   }
 }
 
-/// Kırmızı zemin üzerinde özgün geometrik **NJ** monogramı ve J gövdesinden
-/// aşağı inen indirme oku. Çizim 100x100 tuvalde tanımlıdır; 16px gibi küçük
-/// boyutlarda da net boşluk ve kalın hatlarla okunabilir.
+/// Kırmızı zemin üzerinde özgün kalın beyaz **NEJ** monogramı (üst bant) ve
+/// belirgin aşağı yönlü beyaz **indirme oku + tepsi** (alt bant).
+/// 16px gibi küçük ikon boyutlarında da yüksek kontrast ve net boşlukla okunur.
 class LogoPainter extends CustomPainter {
   const LogoPainter({this.background = true, this.margin = 0, this.scale = 1});
 
@@ -79,7 +82,7 @@ class LogoPainter extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.6
-          ..color = Colors.white.withValues(alpha: 0.2),
+          ..color = Colors.white.withValues(alpha: 0.22),
       );
     }
 
@@ -87,60 +90,64 @@ class LogoPainter extends CustomPainter {
     canvas.scale(scale);
     canvas.translate(-50, -50);
 
-    final strokePaint = Paint()
+    final letterPaint = Paint()
       ..color = _mark
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 8.8
+      ..strokeWidth = 7.4
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
-    // N monogramı (sol): x=16..42 arası, sağda J/ok için geniş boşluk bırakır.
+    // N (x: 13..34, y: 18..48)
     final nPath = Path()
-      ..moveTo(16, 65)
-      ..lineTo(16, 25)
-      ..lineTo(42, 65)
-      ..lineTo(42, 25);
-    canvas.drawPath(nPath, strokePaint);
+      ..moveTo(14, 47)
+      ..lineTo(14, 19)
+      ..lineTo(32, 47)
+      ..lineTo(32, 19);
+    canvas.drawPath(nPath, letterPaint);
 
-    // J monogramı (sağ) + aşağı yönlü indirme oku:
-    // J'nin sağ gövdesi x=76'dan aşağı iner, sola kavis yaparak x=61'de
-    // keskin bir indirme oku başıyla birleşir.
-    final jBody = Path()
-      ..moveTo(61, 25)
-      ..lineTo(83, 25)
-      ..moveTo(74, 25)
-      ..lineTo(74, 52)
+    // E (x: 42..58, y: 19..47)
+    final ePath = Path()
+      ..moveTo(58, 19)
+      ..lineTo(43, 19)
+      ..lineTo(43, 47)
+      ..lineTo(58, 47)
+      ..moveTo(43, 33)
+      ..lineTo(55, 33);
+    canvas.drawPath(ePath, letterPaint);
+
+    // J (x: 68..86, y: 19..47)
+    final jPath = Path()
+      ..moveTo(68, 19)
+      ..lineTo(86, 19)
+      ..moveTo(81, 19)
+      ..lineTo(81, 38)
       ..arcToPoint(
-        const Offset(60, 65),
-        radius: const Radius.circular(13.5),
+        const Offset(68, 47),
+        radius: const Radius.circular(9.5),
         clockwise: true,
       );
-    canvas.drawPath(jBody, strokePaint);
+    canvas.drawPath(jPath, letterPaint);
 
-    // Aşağı yönlü indirme oku (J'nin ucundan net olarak aşağı işaret eder)
-    final arrowStem = Path()
-      ..moveTo(60, 44)
-      ..lineTo(60, 66);
-    canvas.drawPath(
-      arrowStem,
-      Paint()
-        ..color = _mark
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 8.8
-        ..strokeCap = StrokeCap.round,
-    );
+    // Aşağı yönlü beyaz indirme oku (merkezde x=50, y: 55..75)
+    final arrowPaint = Paint()
+      ..color = _mark
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 8.0
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final arrowPath = Path()
+      ..moveTo(50, 56)
+      ..lineTo(50, 74)
+      ..moveTo(39, 65)
+      ..lineTo(50, 76)
+      ..lineTo(61, 65);
+    canvas.drawPath(arrowPath, arrowPaint);
 
-    final arrowHead = Path()
-      ..moveTo(52, 57)
-      ..lineTo(60, 67)
-      ..lineTo(68, 57);
-    canvas.drawPath(arrowHead, strokePaint);
-
-    // Alt indirme çizgisi (tepsi)
+    // Alt tepsi çubuğu
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        const Rect.fromLTWH(16, 77, 68, 7),
-        const Radius.circular(3.5),
+        const Rect.fromLTWH(20, 82, 60, 6.8),
+        const Radius.circular(3.4),
       ),
       Paint()..color = _accent,
     );

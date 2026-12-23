@@ -94,10 +94,10 @@ test("formatBytes formats readable units", () => {
   assert.equal(formatBytes(5 * 1024 * 1024), "5.0 MB");
 });
 
-test("manifest is MV3 with minimal permissions and NJ branding", async () => {
+test("manifest is MV3 with minimal permissions and NEJ branding", async () => {
   const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url)));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.name, "NJ Downloader Manager Connector");
+  assert.equal(manifest.name, "NEJDownloader Connector");
   assert.deepEqual(manifest.host_permissions, ["http://127.0.0.1/*"]);
   assert.deepEqual(manifest.permissions, ["downloads", "contextMenus", "storage"]);
   assert.equal(manifest.permissions.includes("cookies"), false);

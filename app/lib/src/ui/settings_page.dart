@@ -11,6 +11,7 @@ import '../android_media_engine.dart';
 import '../app_controller.dart';
 import '../browser/browser_page.dart';
 import '../browser/browser_store.dart';
+import '../browser/history_page.dart';
 import '../settings.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -34,6 +35,58 @@ class SettingsPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
+          const _SectionHeader('Görünüm'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: SegmentedButton<AppThemeMode>(
+              segments: const [
+                ButtonSegment(
+                  value: AppThemeMode.system,
+                  icon: Icon(Icons.brightness_auto_outlined),
+                  label: Text('Sistem'),
+                ),
+                ButtonSegment(
+                  value: AppThemeMode.light,
+                  icon: Icon(Icons.light_mode_outlined),
+                  label: Text('Açık'),
+                ),
+                ButtonSegment(
+                  value: AppThemeMode.dark,
+                  icon: Icon(Icons.dark_mode_outlined),
+                  label: Text('Koyu'),
+                ),
+              ],
+              selected: {settings.themeMode},
+              onSelectionChanged: (selection) => unawaited(
+                controller.updateSettings(
+                  (s) => s.themeMode = selection.first,
+                ),
+              ),
+            ),
+          ),
+          const Divider(),
+          const _SectionHeader('İndirmeleri Yönet'),
+          ListTile(
+            leading: const Icon(Icons.pause_circle_outline),
+            title: const Text('Tümünü duraklat'),
+            onTap: () => unawaited(controller.pauseAll()),
+          ),
+          ListTile(
+            leading: const Icon(Icons.play_circle_outline),
+            title: const Text('Tümünü sürdür'),
+            onTap: controller.resumeAll,
+          ),
+          ListTile(
+            leading: const Icon(Icons.playlist_remove),
+            title: const Text('Bitenleri listeden temizle'),
+            subtitle: const Text(
+              'Tamamlanan ve iptal edilen indirmeler listeden kalkar; '
+              'dosyalar silinmez.',
+            ),
+            onTap: () => unawaited(_clearFinished(context, controller)),
+          ),
+          const Divider(),
+          const _SectionHeader('İndirme'),
           ListTile(
             title: Text('Parça sayısı: ${settings.segments}'),
             subtitle: Slider(
@@ -298,32 +351,74 @@ class _BrowserPrivacySection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const _SectionHeader('Tarayıcı'),
-        ListTile(
-          title: const Text('Arama motoru'),
-          trailing: DropdownButton<SearchEngine>(
-            value: settings.searchEngine,
-            items: [
-              for (final engine in SearchEngine.values)
-                DropdownMenuItem(value: engine, child: Text(engine.label)),
-            ],
-            onChanged: (value) => unawaited(
-              controller.updateSettings((s) => s.searchEngine = value!),
+          ListTile(
+            title: const Text('Arama motoru'),
+            subtitle: const Text('Varsayılan: Google (yerleşik Android WebView).'),
+            trailing: DropdownButton<SearchEngine>(
+              value: settings.searchEngine,
+              items: [
+                for (final engine in SearchEngine.values)
+                  DropdownMenuItem(value: engine, child: Text(engine.label)),
+              ],
+              onChanged: (value) => unawaited(
+                controller.updateSettings((s) => s.searchEngine = value!),
+              ),
             ),
           ),
-        ),
-        SwitchListTile(
-          title: const Text('İndirmelerde tarayıcı oturumunu kullan'),
-          subtitle: const Text(
-            'Giriş gerektiren videolar ve Instagram hikayeleri için gerekir. '
-            'Çerezler yalnızca o siteye gönderilir.',
+          SwitchListTile(
+            title: const Text('Reklam engelleyici (AdBlocker)'),
+            subtitle: const Text(
+              'Bilinen üçüncü taraf reklam/izleyici alan adlarını yerelde '
+              'engeller. Arama ve medya oynatmayı bozmaz.',
+            ),
+            value: settings.adblockEnabled,
+            onChanged: (value) => unawaited(
+              controller.updateSettings((s) => s.adblockEnabled = value),
+            ),
           ),
-          value: settings.useBrowserCookies,
-          onChanged: (value) => unawaited(
-            controller.updateSettings((s) => s.useBrowserCookies = value),
+          if (settings.adblockExceptions.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final host in settings.adblockExceptions)
+                    InputChip(
+                      label: Text(host),
+                      onDeleted: () => unawaited(
+                        controller.updateSettings(
+                          (s) => s.adblockExceptions.remove(host),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          SwitchListTile(
+            title: const Text('İndirmelerde tarayıcı oturumunu kullan'),
+            subtitle: const Text(
+              'Oturum gerektiren sitelerde kullanıcının kendi WebView '
+              'çerezlerini yalnızca o siteye gönderir.',
+            ),
+            value: settings.useBrowserCookies,
+            onChanged: (value) => unawaited(
+              controller.updateSettings((s) => s.useBrowserCookies = value),
+            ),
           ),
-        ),
-        const Divider(),
-        const _SectionHeader('Gizlilik'),
+          const Divider(),
+          const _SectionHeader('Gizlilik'),
+          ListTile(
+            leading: const Icon(Icons.history),
+            title: const Text('Geçmişi aç'),
+            onTap: () => unawaited(
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const HistoryPage(bookmarks: false),
+                ),
+              ),
+            ),
+          ),
         SwitchListTile(
           title: const Text('Tarama geçmişini kaydet'),
           value: settings.saveHistory,
@@ -364,7 +459,7 @@ class _BrowserPrivacySection extends StatelessWidget {
             if (!await _confirm(
               context,
               'Çerezler silinsin mi?',
-              'Instagram dahil tüm sitelerden çıkış yapılır.',
+              'Tüm sitelerden çıkış yapılır.',
             )) {
               return;
             }

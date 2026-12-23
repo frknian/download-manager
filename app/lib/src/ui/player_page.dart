@@ -9,11 +9,23 @@ import 'package:video_player/video_player.dart';
 
 import '../app_controller.dart';
 
-/// İndirilen video veya sesi uygulama içinde oynatır.
+/// İndirilen video/sesi veya izinli bir ağ medya önizlemesini uygulama içinde oynatır.
 class PlayerPage extends StatefulWidget {
-  const PlayerPage({super.key, required this.task});
+  const PlayerPage({super.key, required DownloadTask this.task})
+    : previewUrl = null,
+      previewTitle = null;
 
-  final DownloadTask task;
+  const PlayerPage.preview({
+    super.key,
+    required Uri url,
+    String? title,
+  }) : task = null,
+       previewUrl = url,
+       previewTitle = title;
+
+  final DownloadTask? task;
+  final Uri? previewUrl;
+  final String? previewTitle;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -37,17 +49,30 @@ class _PlayerPageState extends State<PlayerPage> {
 
   Future<void> _open() async {
     final app = context.read<AppController>();
-    final contentUri = app.contentUriOf(widget.task);
-    final path = widget.task.current.filePath;
+    final task = widget.task;
+    final preview = widget.previewUrl;
     final VideoPlayerController video;
-    if (contentUri != null && Platform.isAndroid) {
-      video = VideoPlayerController.contentUri(Uri.parse(contentUri));
-    } else if (path != null && File(path).existsSync()) {
-      video = VideoPlayerController.file(File(path));
+    if (preview != null) {
+      if (!(preview.isScheme('http') || preview.isScheme('https'))) {
+        setState(() => _error = 'Yalnızca http/https önizlemeleri desteklenir.');
+        return;
+      }
+      video = VideoPlayerController.networkUrl(preview);
+    } else if (task != null) {
+      final contentUri = app.contentUriOf(task);
+      final path = task.current.filePath;
+      if (contentUri != null && Platform.isAndroid) {
+        video = VideoPlayerController.contentUri(Uri.parse(contentUri));
+      } else if (path != null && File(path).existsSync()) {
+        video = VideoPlayerController.file(File(path));
+      } else {
+        setState(
+          () => _error = 'Dosya bulunamadı; taşınmış veya silinmiş olabilir.',
+        );
+        return;
+      }
     } else {
-      setState(
-        () => _error = 'Dosya bulunamadı; taşınmış veya silinmiş olabilir.',
-      );
+      setState(() => _error = 'Oynatılacak medya bulunamadı.');
       return;
     }
     try {
@@ -153,10 +178,16 @@ class _PlayerPageState extends State<PlayerPage> {
 
   @override
   Widget build(BuildContext context) {
-    final name = widget.task.current.fileName ?? 'Oynatıcı';
+    final task = widget.task;
+    final name =
+        widget.previewTitle ??
+        task?.current.fileName ??
+        widget.previewUrl?.pathSegments.where((s) => s.isNotEmpty).lastOrNull ??
+        'Oynatıcı';
     final video = _video;
     final isAudio =
-        AppController.mimeTypeOf(name)?.startsWith('audio/') ?? false;
+        AppController.mimeTypeOf(name)?.startsWith('audio/') ??
+        (widget.previewUrl?.path.toLowerCase().endsWith('.mp3') ?? false);
     return PopScope(
       canPop: !_fullscreen,
       onPopInvokedWithResult: (didPop, _) {
@@ -174,17 +205,28 @@ class _PlayerPageState extends State<PlayerPage> {
                   IconButton(
                     tooltip: 'Paylaş',
                     icon: const Icon(Icons.share_outlined),
-                    onPressed: () => unawaited(
-                      context.read<AppController>().shareDownload(widget.task),
-                    ),
+                    onPressed: () {
+                      final app = context.read<AppController>();
+                      if (task != null) {
+                        unawaited(app.shareDownload(task));
+                      } else if (widget.previewUrl != null) {
+                        unawaited(
+                          app.bridge.shareText(
+                            widget.previewUrl.toString(),
+                            subject: name,
+                          ),
+                        );
+                      }
+                    },
                   ),
-                  IconButton(
-                    tooltip: 'Başka uygulamada aç',
-                    icon: const Icon(Icons.open_in_new),
-                    onPressed: () => unawaited(
-                      context.read<AppController>().openDownload(widget.task),
+                  if (task != null)
+                    IconButton(
+                      tooltip: 'Başka uygulamada aç',
+                      icon: const Icon(Icons.open_in_new),
+                      onPressed: () => unawaited(
+                        context.read<AppController>().openDownload(task),
+                      ),
                     ),
-                  ),
                 ],
               ),
         body: _error != null

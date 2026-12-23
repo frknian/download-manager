@@ -118,13 +118,25 @@ void main() {
     expect(looksLikeFileUrl(Uri.parse('https://a.com/v1.2/sayfa')), isFalse);
   });
 
-  test('sayfa betiğinin iletileri çözülür', () {
+  test('sayfa betiğinin video, ses, görsel ve reklam iletileri çözülür', () {
     final media = PageMessage.parse(
-      '{"type":"media","items":[{"url":"https://cdn/v.mp4","kind":"video"},'
+      '{"type":"media","items":['
+      '{"url":"https://cdn/v.mp4","kind":"video","height":720,"title":"Clip"},'
+      '{"url":"https://cdn/a.mp3","kind":"audio"},'
+      '{"url":"https://cdn/p.jpg","kind":"image","width":800,"height":600},'
       '{"url":"blob:https://x/1","kind":"video"}]}',
     );
     expect(media, isA<PageMediaFound>());
-    expect((media! as PageMediaFound).items.single.url.path, '/v.mp4');
+    final items = (media! as PageMediaFound).items;
+    expect(items, hasLength(3));
+    expect(items[0].kind, DetectedMediaKind.video);
+    expect(items[0].height, 720);
+    expect(items[1].isAudio, isTrue);
+    expect(items[2].kind, DetectedMediaKind.image);
+
+    final ad = PageMessage.parse('{"type":"adblocked","count":4}');
+    expect(ad, isA<PageAdBlocked>());
+    expect((ad! as PageAdBlocked).count, 4);
 
     final hold = PageMessage.parse(
       '{"type":"hold","href":"https://a.com/f.zip","text":" Dosya "}',
@@ -134,20 +146,6 @@ void main() {
 
     expect(PageMessage.parse('bozuk'), isNull);
     expect(PageMessage.parse('{"type":"hold","href":"javascript:x"}'), isNull);
-  });
-
-  test('Instagram kullanıcı adı farklı biçimlerden çıkarılır', () {
-    expect(instagramUsername('@Kedi.Sever'), 'kedi.sever');
-    expect(instagramUsername('https://www.instagram.com/kedi_42/'), 'kedi_42');
-    expect(
-      instagramUsername('https://instagram.com/stories/kedi/3123456789/'),
-      'kedi',
-    );
-    expect(
-      instagramStoriesUrl('kedi').toString(),
-      'https://www.instagram.com/stories/kedi/',
-    );
-    expect(() => instagramUsername('kötü ad'), throwsFormatException);
   });
 
   test('indirme süzgeçleri durumlara göre ayırır', () {

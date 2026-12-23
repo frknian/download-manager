@@ -3,16 +3,27 @@ import 'dart:io';
 
 import 'package:dm_core/dm_core.dart';
 
+/// Uygulama görünüm kipi.
+enum AppThemeMode {
+  system('Sistem'),
+  light('Açık'),
+  dark('Koyu');
+
+  const AppThemeMode(this.label);
+  final String label;
+}
+
 /// Tarayıcının adres çubuğuna yazılan aramaları gönderdiği motor.
 enum SearchEngine {
-  duckDuckGo('DuckDuckGo', 'https://duckduckgo.com/?q='),
-  google('Google', 'https://www.google.com/search?q='),
-  bing('Bing', 'https://www.bing.com/search?q='),
-  startpage('Startpage', 'https://www.startpage.com/do/search?q=');
+  google('Google', 'https://www.google.com/search?q=', 'https://www.google.com/'),
+  duckDuckGo('DuckDuckGo', 'https://duckduckgo.com/?q=', 'https://duckduckgo.com/'),
+  bing('Bing', 'https://www.bing.com/search?q=', 'https://www.bing.com/'),
+  startpage('Startpage', 'https://www.startpage.com/do/search?q=', 'https://www.startpage.com/');
 
-  const SearchEngine(this.label, this.queryPrefix);
+  const SearchEngine(this.label, this.queryPrefix, this.homeUrl);
   final String label;
   final String queryPrefix;
+  final String homeUrl;
 
   Uri search(String query) =>
       Uri.parse('$queryPrefix${Uri.encodeQueryComponent(query)}');
@@ -37,13 +48,16 @@ class AppSettings {
     this.torrentPortForwarding = false,
     this.mediaFormat = MediaFormat.mp4,
     this.mediaMaxHeight,
-    this.searchEngine = SearchEngine.duckDuckGo,
+    this.themeMode = AppThemeMode.system,
+    this.searchEngine = SearchEngine.google,
+    this.adblockEnabled = true,
+    List<String> adblockExceptions = const [],
     this.saveHistory = true,
     this.blockThirdPartyCookies = true,
     this.askBeforeDownload = true,
     this.clipboardSuggest = true,
     this.useBrowserCookies = true,
-  });
+  }) : adblockExceptions = List.of(adblockExceptions);
 
   factory AppSettings.fromJson(
     Map<String, dynamic> json, {
@@ -81,9 +95,18 @@ class AppSettings {
       torrentListenPort: _clamp(json['torrentListenPort'], 0, 65535, 0),
       torrentDht: json['torrentDht'] as bool? ?? true,
       torrentPortForwarding: json['torrentPortForwarding'] as bool? ?? false,
+      themeMode:
+          AppThemeMode.values.asNameMap()[json['themeMode']] ??
+          AppThemeMode.system,
       searchEngine:
           SearchEngine.values.asNameMap()[json['searchEngine']] ??
-          SearchEngine.duckDuckGo,
+          SearchEngine.google,
+      adblockEnabled: json['adblockEnabled'] as bool? ?? true,
+      adblockExceptions: [
+        for (final host in json['adblockExceptions'] as List<dynamic>? ?? const [])
+          if (host is String && normalizeAdblockHost(host).isNotEmpty)
+            normalizeAdblockHost(host),
+      ],
       saveHistory: json['saveHistory'] as bool? ?? true,
       blockThirdPartyCookies: json['blockThirdPartyCookies'] as bool? ?? true,
       askBeforeDownload: json['askBeforeDownload'] as bool? ?? true,
@@ -127,8 +150,13 @@ class AppSettings {
   /// En yüksek video yüksekliği; null en iyi kalite.
   int? mediaMaxHeight;
 
+  /// Görünüm teması (Sistem / Açık / Koyu).
+  AppThemeMode themeMode;
+
   /// Tarayıcı ayarları (yalnızca Android).
   SearchEngine searchEngine;
+  bool adblockEnabled;
+  List<String> adblockExceptions;
   bool saveHistory;
   bool blockThirdPartyCookies;
 
@@ -177,7 +205,10 @@ class AppSettings {
     'torrentListenPort': torrentListenPort,
     'torrentDht': torrentDht,
     'torrentPortForwarding': torrentPortForwarding,
+    'themeMode': themeMode.name,
     'searchEngine': searchEngine.name,
+    'adblockEnabled': adblockEnabled,
+    'adblockExceptions': adblockExceptions,
     'saveHistory': saveHistory,
     'blockThirdPartyCookies': blockThirdPartyCookies,
     'askBeforeDownload': askBeforeDownload,

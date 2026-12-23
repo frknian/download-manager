@@ -6,7 +6,7 @@ on:
       release_tag:
         description: "Existing GitHub Release tag to attach signed APK to (e.g. v1.2.2)"
         required: true
-        default: "v1.2.2"
+        default: "v1.3.0"
         type: string
       upload_to_release:
         description: "Upload verified signed APK and SHA-256 checksum to the release"
@@ -68,7 +68,7 @@ jobs:
         run: |
           flutter build apk --release --target-platform android-arm64
           mkdir -p ../dist
-          cp build/app/outputs/flutter-apk/app-release.apk ../dist/NJDownloaderManager-android-arm64-release.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../dist/NEJDownloader-android-arm64-release.apk
 
       - name: Build separate signed x86_64 test APK for hosted emulator smoke
         working-directory: app
@@ -87,7 +87,7 @@ jobs:
 
       - name: Verify zipalign (16KB), permanent release signature, manifest, ELF 16KB, and SHA-256
         run: |
-          APK="dist/NJDownloaderManager-android-arm64-release.apk"
+          APK="dist/NEJDownloader-android-arm64-release.apk"
           test -f "$APK"
 
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
@@ -111,6 +111,7 @@ jobs:
           echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:|application-label:)"
           echo "$BADGING" | grep -q "name='dev.dmapp.download_manager'"
           echo "$BADGING" | grep -q "arm64-v8a"
+          echo "$BADGING" | grep -q "application-label:'NEJDownloader'"
 
           echo "=== ELF 16KB alignment check ==="
           python3 - "$APK" <<'EOF'
@@ -140,9 +141,9 @@ jobs:
               sys.exit(f"16KB alignment FAILED: {bad}")
           EOF
 
-          (cd dist && sha256sum NJDownloaderManager-android-arm64-release.apk > NJDownloaderManager-android-arm64-release.apk.sha256)
+          (cd dist && sha256sum NEJDownloader-android-arm64-release.apk > NEJDownloader-android-arm64-release.apk.sha256)
           echo "=== SHA-256 ==="
-          cat dist/NJDownloaderManager-android-arm64-release.apk.sha256
+          cat dist/NEJDownloader-android-arm64-release.apk.sha256
           ls -lh dist/
 
       - name: Enable KVM for Android emulator
@@ -168,7 +169,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: nj-downloader-manager-android-arm64-release
+          name: nejdownloader-android-arm64-release
           path: dist/*
 
       - name: Upload signed APK and checksum to GitHub Release
@@ -179,7 +180,7 @@ jobs:
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           gh release upload "$TAG" \
-            dist/NJDownloaderManager-android-arm64-release.apk \
-            dist/NJDownloaderManager-android-arm64-release.apk.sha256 \
+            dist/NEJDownloader-android-arm64-release.apk \
+            dist/NEJDownloader-android-arm64-release.apk.sha256 \
             --repo "$GITHUB_REPOSITORY"
           echo "Uploaded permanently signed standalone Android arm64 APK to release $TAG."

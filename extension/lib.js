@@ -94,7 +94,7 @@ export function formatBytes(bytes) {
 }
 
 export const STATUS_TEXT = Object.freeze({
-  ok: "Connected to NJ Downloader Manager",
+  ok: "Connected to NEJDownloader",
   bad_token: "Invalid pairing token. Check Settings.",
   offline: "App closed or wrong port",
   no_token: "Enter your pairing token in Settings",

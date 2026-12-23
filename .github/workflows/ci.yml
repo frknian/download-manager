@@ -142,11 +142,11 @@ jobs:
               "version": 1,
               "metadata": {
                   "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                  "component": {"type": "application", "name": "nj-downloader-manager"},
+                  "component": {"type": "application", "name": "nejdownloader"},
               },
               "components": components,
           }
-          with open("dist/nj-downloader-manager-sbom.cdx.json", "w", encoding="utf-8") as f:
+          with open("dist/nejdownloader-sbom.cdx.json", "w", encoding="utf-8") as f:
               json.dump(sbom, f, indent=2)
           print(f"CycloneDX SBOM generated: {len(pub_pkgs)} Dart Pub, {len(maven_pkgs)} Gradle Maven, {len(components)} total components")
           EOF
@@ -162,7 +162,7 @@ jobs:
           /tmp/osv-scanner scan \
             --lockfile=packages/dm_core/pubspec.lock \
             --lockfile=app/pubspec.lock \
-            -L dist/nj-downloader-manager-sbom.cdx.json \
+            -L dist/nejdownloader-sbom.cdx.json \
             --format=json > dist/osv-report.json
           RC=$?
           set -e
@@ -192,8 +192,8 @@ jobs:
           node -e 'const p=require("./package.json"); const d=Object.keys(p.dependencies||{}); if(d.length){console.error("Unexpected runtime deps:",d); process.exit(1);} console.log("extension runtime dependencies: 0");'
       - uses: actions/upload-artifact@v4
         with:
-          name: nj-downloader-manager-sbom
-          path: dist/nj-downloader-manager-sbom.cdx.json
+          name: nejdownloader-sbom
+          path: dist/nejdownloader-sbom.cdx.json
 
   app-macos:
     name: App (macOS)
@@ -217,11 +217,11 @@ jobs:
           mkdir -p dist
           ditto -c -k --keepParent \
             app/build/macos/Build/Products/Release/download_manager.app \
-            dist/NJDownloaderManager-macos.zip
+            dist/NEJDownloader-macos.zip
       - name: Smoke test
         run: |
           mkdir -p smoke
-          ditto -x -k dist/NJDownloaderManager-macos.zip smoke
+          ditto -x -k dist/NEJDownloader-macos.zip smoke
           codesign --verify --deep --strict smoke/download_manager.app
           lipo -archs smoke/download_manager.app/Contents/MacOS/download_manager
           smoke/download_manager.app/Contents/MacOS/download_manager &
@@ -237,8 +237,8 @@ jobs:
           kill "$pid"
       - uses: actions/upload-artifact@v4
         with:
-          name: nj-downloader-manager-macos
-          path: dist/NJDownloaderManager-macos.zip
+          name: nejdownloader-macos
+          path: dist/NEJDownloader-macos.zip
 
   app-windows:
     name: App (Windows)
@@ -287,13 +287,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist, staging | Out-Null
-          Copy-Item app/build/windows/x64/runner/Release staging/NJDownloaderManager -Recurse
-          Compress-Archive staging/NJDownloaderManager dist/NJDownloaderManager-windows.zip
+          Copy-Item app/build/windows/x64/runner/Release staging/NEJDownloader -Recurse
+          Compress-Archive staging/NEJDownloader dist/NEJDownloader-windows.zip
       - name: Smoke test
         shell: pwsh
         run: |
-          Expand-Archive dist/NJDownloaderManager-windows.zip smoke
-          $app = Start-Process smoke/NJDownloaderManager/download_manager.exe -PassThru
+          Expand-Archive dist/NEJDownloader-windows.zip smoke
+          $app = Start-Process smoke/NEJDownloader/download_manager.exe -PassThru
           $listening = $false
           foreach ($i in 1..30) {
             if ($app.HasExited) { throw "App exited with code $($app.ExitCode)" }
@@ -309,8 +309,8 @@ jobs:
           Stop-Process $app
       - uses: actions/upload-artifact@v4
         with:
-          name: nj-downloader-manager-windows
-          path: dist/NJDownloaderManager-windows.zip
+          name: nejdownloader-windows
+          path: dist/NEJDownloader-windows.zip
 
   app-linux:
     name: App (Linux)
@@ -334,12 +334,12 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist staging
-          cp -r app/build/linux/x64/release/bundle staging/NJDownloaderManager
-          tar -czf dist/NJDownloaderManager-linux.tar.gz -C staging NJDownloaderManager
+          cp -r app/build/linux/x64/release/bundle staging/NEJDownloader
+          tar -czf dist/NEJDownloader-linux.tar.gz -C staging NEJDownloader
       - uses: actions/upload-artifact@v4
         with:
-          name: nj-downloader-manager-linux
-          path: dist/NJDownloaderManager-linux.tar.gz
+          name: nejdownloader-linux
+          path: dist/NEJDownloader-linux.tar.gz
 
   app-android:
     name: App (Android signed arm64 + API 35 x86_64 install smoke)
@@ -384,7 +384,7 @@ jobs:
         run: |
           flutter build apk --release --target-platform android-arm64
           mkdir -p ../dist
-          cp build/app/outputs/flutter-apk/app-release.apk ../dist/NJDownloaderManager-android-arm64-release.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../dist/NEJDownloader-android-arm64-release.apk
       - name: Build separate signed x86_64 test APK for hosted emulator smoke
         working-directory: app
         env:
@@ -400,7 +400,7 @@ jobs:
         run: rm -f "${{ runner.temp }}/nj-release.jks"
       - name: Verify zipalign (16KB), permanent NJ cert, manifest, ELF 16KB, and SHA-256
         run: |
-          APK="dist/NJDownloaderManager-android-arm64-release.apk"
+          APK="dist/NEJDownloader-android-arm64-release.apk"
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           echo "Using build-tools: $BUILD_TOOLS"
           "$BUILD_TOOLS/zipalign" -c -P 16 -v 4 "$APK" | tail -n 15
@@ -415,8 +415,9 @@ jobs:
           echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:|application-label:)"
           echo "$BADGING" | grep -q "name='dev.dmapp.download_manager'"
           echo "$BADGING" | grep -q "arm64-v8a"
-          echo "$BADGING" | grep -q "versionCode='2008'"
-          echo "$BADGING" | grep -q "versionName='1.2.5'"
+          echo "$BADGING" | grep -q "versionCode='2009'"
+          echo "$BADGING" | grep -q "versionName='1.3.0'"
+          echo "$BADGING" | grep -q "application-label:'NEJDownloader'"
           python3 - "$APK" <<'EOF'
           import struct, sys, zipfile
           bad = []
@@ -441,8 +442,8 @@ jobs:
               sys.exit(f"16KB alignment FAILED: {bad}")
           print("ELF 16KB check: ALL OK (0 misaligned)")
           EOF
-          (cd dist && sha256sum NJDownloaderManager-android-arm64-release.apk > NJDownloaderManager-android-arm64-release.apk.sha256)
-          cat dist/NJDownloaderManager-android-arm64-release.apk.sha256
+          (cd dist && sha256sum NEJDownloader-android-arm64-release.apk > NEJDownloader-android-arm64-release.apk.sha256)
+          cat dist/NEJDownloader-android-arm64-release.apk.sha256
           ls -lh dist/
       - name: Enable KVM for Android emulator
         run: |
@@ -465,7 +466,7 @@ jobs:
           script: bash .github/scripts/android-smoke.sh /tmp/nj-x86_64-smoke.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: nj-downloader-manager-android-arm64-release
+          name: nejdownloader-android-arm64-release
           path: dist/*
 
   extension:
@@ -481,11 +482,11 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist
-          (cd extension && zip -r ../dist/NJDownloaderManager-extension.zip . -x 'test/*' 'package.json' 'node_modules/*')
+          (cd extension && zip -r ../dist/NEJDownloader-extension.zip . -x 'test/*' 'package.json' 'node_modules/*')
       - uses: actions/upload-artifact@v4
         with:
-          name: nj-downloader-manager-extension
-          path: dist/NJDownloaderManager-extension.zip
+          name: nejdownloader-extension
+          path: dist/NEJDownloader-extension.zip
 
   release:
     name: Publish release
@@ -505,5 +506,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.tar.gz dist/*.apk dist/*.sha256 dist/*.json \
-            --title "NJ Downloader Manager $GITHUB_REF_NAME" \
+            --title "NEJDownloader $GITHUB_REF_NAME" \
             --notes-file .github/release-notes.md

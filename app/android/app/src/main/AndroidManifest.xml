@@ -7,7 +7,7 @@
     <!-- Android 9 ve altında MediaStore.Downloads yok; dosyalar uygulama klasöründe kalır. -->
 
     <application
-        android:label="NJ Downloader Manager"
+        android:label="NEJDownloader"
         android:name=".DmApplication"
         android:allowBackup="false"
         android:usesCleartextTraffic="true"

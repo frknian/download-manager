@@ -8,7 +8,10 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../app_controller.dart';
+import '../settings.dart';
 import '../ui/download_sheet.dart';
+import '../ui/logo.dart';
+import '../ui/player_page.dart';
 import 'browser_store.dart';
 import 'history_page.dart';
 import 'page_script.dart';
@@ -57,13 +60,14 @@ class _BrowserTab {
   Uri? current;
   String title = '';
   int progress = 100;
+  int adblockedCount = 0;
   bool canGoForward = false;
   List<PageMedia> pageMedia = const [];
 }
 
 /// Uygulama içi çok sekmeli tarayıcı (Android).
-/// Sayfadaki videoları ve uzantılı/uzantısız dosya bağlantılarını yakalar,
-/// birden fazla medya öğesini toplu seçtirir ve sekme geri yükleme sunar.
+/// Varsayılan olarak Google aramayı kullanır, yerel reklam engelleyici sunar,
+/// DOM ve dinamik ağ üzerindeki izinli medya adaylarını algılar.
 class BrowserPage extends StatefulWidget {
   const BrowserPage({super.key});
 
@@ -163,6 +167,17 @@ class _BrowserPageState extends State<BrowserPage> {
     }
   }
 
+  bool _isAdblockActiveFor(Uri? pageUrl) {
+    final settings = _app.settings;
+    if (!settings.adblockEnabled) return false;
+    if (pageUrl == null) return true;
+    final host = normalizeAdblockHost(pageUrl.host);
+    if (host.isEmpty) return true;
+    return !settings.adblockExceptions.any(
+      (ex) => host == ex || host.endsWith('.$ex'),
+    );
+  }
+
   @override
   void dispose() {
     unawaited(_requests?.cancel());
@@ -190,7 +205,10 @@ class _BrowserPageState extends State<BrowserPage> {
     final uri = Uri.tryParse(url);
     if (uri == null || !mounted) return;
     tab.current = uri;
-    if (started) tab.pageMedia = const [];
+    if (started) {
+      tab.pageMedia = const [];
+      tab.adblockedCount = 0;
+    }
     if (identical(tab, _active)) {
       setState(() {
         if (!_addressFocus.hasFocus) _address.text = url;
@@ -201,8 +219,12 @@ class _BrowserPageState extends State<BrowserPage> {
   }
 
   Future<void> _onPageFinished(_BrowserTab tab) async {
+    final script = buildPageScript(
+      adblockEnabled: _isAdblockActiveFor(tab.current),
+      blockedHosts: AdBlocker.blockedHostSuffixes,
+    );
     try {
-      await tab.controller.runJavaScript(pageScript);
+      await tab.controller.runJavaScript(script);
     } on PlatformException {
       // Bazı sayfalar (ör. hata sayfası) betiği kabul etmez.
     }
@@ -241,6 +263,16 @@ class _BrowserPageState extends State<BrowserPage> {
       _snack('Bu bağlantı tarayıcıda açılamıyor');
       return NavigationDecision.prevent;
     }
+    if (AdBlocker.shouldBlock(
+      uri,
+      pageUrl: tab.current,
+      enabled: _app.settings.adblockEnabled,
+      exceptions: _app.settings.adblockExceptions.toSet(),
+    )) {
+      tab.adblockedCount++;
+      if (mounted && identical(tab, _active)) setState(() {});
+      return NavigationDecision.prevent;
+    }
     if (request.isMainFrame &&
         (uri.isScheme('http') || uri.isScheme('https'))) {
       if (looksLikeFileUrl(uri)) {
@@ -276,6 +308,11 @@ class _BrowserPageState extends State<BrowserPage> {
       case PageMediaFound(:final items):
         tab.pageMedia = items;
         if (mounted && identical(tab, _active)) setState(() {});
+      case PageAdBlocked(:final count):
+        if (count > tab.adblockedCount) {
+          tab.adblockedCount = count;
+          if (mounted && identical(tab, _active)) setState(() {});
+        }
       case final PageLongPress press:
         if (identical(tab, _active)) unawaited(_showLinkMenu(press));
       case null:
@@ -294,6 +331,7 @@ class _BrowserPageState extends State<BrowserPage> {
     Uri url, {
     _BrowserTab? tab,
     bool asMedia = false,
+    String? title,
   }) async {
     final sourceTab = tab ?? _active;
     if (!_app.settings.askBeforeDownload && !asMedia) {
@@ -314,7 +352,7 @@ class _BrowserPageState extends State<BrowserPage> {
       context,
       url: url,
       page: sourceTab.current,
-      title: asMedia ? sourceTab.title : null,
+      title: title ?? (asMedia ? sourceTab.title : null),
       asMedia: asMedia,
       userAgent: sourceTab.desktopMode ? desktopUserAgent : null,
     );
@@ -326,6 +364,7 @@ class _BrowserPageState extends State<BrowserPage> {
       tab.showHome = false;
       tab.current = url;
       tab.pageMedia = const [];
+      tab.adblockedCount = 0;
       _address.text = url.toString();
     });
     _addressFocus.unfocus();
@@ -358,8 +397,7 @@ class _BrowserPageState extends State<BrowserPage> {
   Future<void> _closeTab(int index) async {
     final closing = _tabs[index];
     final wasLastPrivate =
-        closing.incognito &&
-        _tabs.where((t) => t.incognito).length == 1;
+        closing.incognito && _tabs.where((t) => t.incognito).length == 1;
     setState(() {
       _tabs.removeAt(index);
       if (_tabs.isEmpty) {
@@ -371,7 +409,9 @@ class _BrowserPageState extends State<BrowserPage> {
     });
     if (wasLastPrivate) {
       await _wipeSession();
-      _snack('Gizli sekme kapandı; paylaşılan WebView çerez ve önbelleği silindi');
+      _snack(
+        'Gizli sekme kapandı; paylaşılan WebView çerez ve önbelleği silindi',
+      );
     }
     _persistTabs();
   }
@@ -380,95 +420,93 @@ class _BrowserPageState extends State<BrowserPage> {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (sheetContext, setSheetState) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                child: Row(
-                  children: [
-                    Text(
-                      'Sekmeler (${_tabs.length})',
-                      style: Theme.of(sheetContext).textTheme.titleMedium,
-                    ),
-                    const Spacer(),
-                    TextButton.icon(
-                      icon: const Icon(Icons.add),
-                      label: const Text('Yeni'),
-                      onPressed: () {
-                        Navigator.pop(sheetContext);
-                        setState(() {
-                          _createTab(select: true);
-                          _syncAddressBar();
-                        });
-                      },
-                    ),
-                    TextButton.icon(
-                      icon: const Icon(Icons.visibility_off_outlined),
-                      label: const Text('Gizli'),
-                      onPressed: () {
-                        Navigator.pop(sheetContext);
-                        setState(() {
-                          _createTab(incognito: true, select: true);
-                          _syncAddressBar();
-                        });
-                        _snack(
-                          'Uyarı: Android WebView çerez havuzunu sekmeler '
-                          'arasında paylaşır. Gizli sekme geçmişe yazılmaz ve '
-                          'kapatınca çerezler temizlenir.',
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              for (var i = 0; i < _tabs.length; i++)
-                ListTile(
-                  selected: i == _activeIndex,
-                  leading: Icon(
-                    _tabs[i].incognito
-                        ? Icons.visibility_off_outlined
-                        : Icons.tab,
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Row(
+                children: [
+                  Text(
+                    'Sekmeler (${_tabs.length})',
+                    style: Theme.of(sheetContext).textTheme.titleMedium,
                   ),
-                  title: Text(
-                    _tabs[i].showHome
-                        ? (_tabs[i].incognito
-                              ? 'Gizli başlangıç'
-                              : 'Başlangıç sayfası')
-                        : (_tabs[i].title.isNotEmpty
-                              ? _tabs[i].title
-                              : _tabs[i].current.toString()),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: _tabs[i].showHome
-                      ? null
-                      : Text(
-                          _tabs[i].current?.host ?? '',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    setState(() {
-                      _activeIndex = i;
-                      _syncAddressBar();
-                    });
-                  },
-                  trailing: IconButton(
-                    tooltip: 'Sekmeyi kapat',
-                    icon: const Icon(Icons.close),
+                  const Spacer(),
+                  TextButton.icon(
+                    icon: const Icon(Icons.add),
+                    label: const Text('Yeni'),
                     onPressed: () {
                       Navigator.pop(sheetContext);
-                      unawaited(_closeTab(i));
+                      setState(() {
+                        _createTab(select: true);
+                        _syncAddressBar();
+                      });
                     },
                   ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.visibility_off_outlined),
+                    label: const Text('Gizli'),
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      setState(() {
+                        _createTab(incognito: true, select: true);
+                        _syncAddressBar();
+                      });
+                      _snack(
+                        'Uyarı: Android WebView çerez havuzunu sekmeler '
+                        'arasında paylaşır. Gizli sekme geçmişe yazılmaz ve '
+                        'kapatınca çerezler temizlenir.',
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            for (var i = 0; i < _tabs.length; i++)
+              ListTile(
+                selected: i == _activeIndex,
+                leading: Icon(
+                  _tabs[i].incognito
+                      ? Icons.visibility_off_outlined
+                      : Icons.tab,
                 ),
-            ],
-          ),
+                title: Text(
+                  _tabs[i].showHome
+                      ? (_tabs[i].incognito
+                            ? 'Gizli başlangıç'
+                            : 'Başlangıç sayfası')
+                      : (_tabs[i].title.isNotEmpty
+                            ? _tabs[i].title
+                            : _tabs[i].current.toString()),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: _tabs[i].showHome
+                    ? null
+                    : Text(
+                        _tabs[i].current?.host ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  setState(() {
+                    _activeIndex = i;
+                    _syncAddressBar();
+                  });
+                },
+                trailing: IconButton(
+                  tooltip: 'Sekmeyi kapat',
+                  icon: const Icon(Icons.close),
+                  onPressed: () {
+                    Navigator.pop(sheetContext);
+                    unawaited(_closeTab(i));
+                  },
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -479,6 +517,26 @@ class _BrowserPageState extends State<BrowserPage> {
     setState(() => tab.desktopMode = !tab.desktopMode);
     await tab.controller.setUserAgent(
       tab.desktopMode ? desktopUserAgent : null,
+    );
+    if (!tab.showHome) await tab.controller.reload();
+  }
+
+  Future<void> _toggleSiteAdblock() async {
+    final tab = _active;
+    final host = normalizeAdblockHost(tab.current?.host ?? '');
+    if (host.isEmpty) return;
+    final isPaused = _app.settings.adblockExceptions.contains(host);
+    await _app.updateSettings((s) {
+      if (isPaused) {
+        s.adblockExceptions.remove(host);
+      } else if (!s.adblockExceptions.contains(host)) {
+        s.adblockExceptions.add(host);
+      }
+    });
+    _snack(
+      isPaused
+          ? '$host için reklam engelleyici açıldı'
+          : '$host için reklam engelleyici duraklatıldı',
     );
     if (!tab.showHome) await tab.controller.reload();
   }
@@ -601,7 +659,11 @@ class _BrowserPageState extends State<BrowserPage> {
                   onTap: () {
                     close();
                     unawaited(
-                      DownloadSheet.show(context, url: image, page: tab.current),
+                      DownloadSheet.show(
+                        context,
+                        url: image,
+                        page: tab.current,
+                      ),
                     );
                   },
                 ),
@@ -621,159 +683,97 @@ class _BrowserPageState extends State<BrowserPage> {
     }
   }
 
-  /// İndir düğmesi: sayfanın videosu ve sayfada bulunan doğrudan medya dosyaları
-  /// için çoklu seçim ve tek dokunuşla kuyruğa ekleme.
+  /// Çözünürlüğe göre gruplanmış tüm medya algılama alt paneli.
   Future<void> _showPageDownloads() async {
     final tab = _active;
     final page = tab.current;
     if (page == null || tab.showHome) return;
-    final media = tab.pageMedia;
-    if (media.isEmpty) {
-      await _offerDownload(page, tab: tab, asMedia: isMediaSupported);
-      return;
-    }
-    final selected = <int>{};
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (sheetContext, setSheetState) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (isMediaSupported)
-                ListTile(
-                  leading: const Icon(Icons.smart_display_outlined),
-                  title: const Text('Sayfadaki videoyu indir'),
-                  subtitle: const Text('Kalite ve boyut önizlemesiyle'),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    unawaited(_offerDownload(page, tab: tab, asMedia: true));
-                  },
-                ),
-              if (media.length > 1)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      Text(
-                        '${media.length} medya öğesi bulundu',
-                        style: Theme.of(sheetContext).textTheme.titleSmall,
-                      ),
-                      const Spacer(),
-                      TextButton(
-                        onPressed: () => setSheetState(() {
-                          if (selected.length == media.length) {
-                            selected.clear();
-                          } else {
-                            selected.addAll(
-                              List.generate(media.length, (i) => i),
-                            );
-                          }
-                        }),
-                        child: Text(
-                          selected.length == media.length
-                              ? 'Temizle'
-                              : 'Tümünü seç',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: media.length,
-                  itemBuilder: (_, index) {
-                    final item = media[index];
-                    final name =
-                        item.url.pathSegments.lastOrNull ?? item.url.host;
-                    return CheckboxListTile(
-                      value: selected.contains(index),
-                      secondary: Icon(
-                        item.isAudio ? Icons.audiotrack : Icons.movie_outlined,
-                      ),
-                      title: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(item.url.host),
-                      onChanged: (checked) => setSheetState(() {
-                        if (checked == true) {
-                          selected.add(index);
-                        } else {
-                          selected.remove(index);
-                        }
-                      }),
-                    );
-                  },
+      useSafeArea: true,
+      builder: (_) => _MediaDetectionSheet(
+        page: page,
+        pageTitle: tab.title,
+        rawMedia: tab.pageMedia,
+        proxy: _app.settings.proxy,
+        onOfferPageMedia: () => _offerDownload(page, tab: tab, asMedia: true),
+        onDownloadItem: (item, {bool paused = false}) async {
+          if (item.isDrmProtected) {
+            _snack(item.drmReason ?? 'DRM korumalı içerik indirilemez');
+            return;
+          }
+          if (paused) {
+            await _addPaused(item.url);
+          } else {
+            await _offerDownload(
+              item.url,
+              tab: tab,
+              asMedia:
+                  item.kind == DetectedMediaKind.hls ||
+                  item.kind == DetectedMediaKind.dash,
+              title: item.displayTitle,
+            );
+          }
+        },
+        onDownloadBatch: (items) async {
+          var added = 0;
+          for (final item in items) {
+            if (item.isDrmProtected) continue;
+            try {
+              await _app.addFromBrowser(
+                item.url,
+                page: tab.current,
+                userAgent: tab.desktopMode ? desktopUserAgent : null,
+              );
+              added++;
+            } on DownloadException {
+              // Geçersiz öğeyi atla, diğerleri kuyruğa eklensin.
+            }
+          }
+          _snack('$added medya öğesi kuyruğa eklendi');
+        },
+        onPreview: (item) {
+          if (item.kind == DetectedMediaKind.image) {
+            unawaited(_offerDownload(item.url, tab: tab, title: item.title));
+            return;
+          }
+          unawaited(
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => PlayerPage.preview(
+                  url: item.url,
+                  title: item.displayTitle,
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(sheetContext),
-                      child: const Text('Kapat'),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      icon: const Icon(Icons.download),
-                      label: Text(
-                        selected.isEmpty
-                            ? 'İlkini seç'
-                            : '${selected.length} öğeyi indir',
-                      ),
-                      onPressed: () {
-                        final chosen = selected.isEmpty
-                            ? [media.first]
-                            : [for (final i in selected) media[i]];
-                        Navigator.pop(sheetContext);
-                        unawaited(_downloadSelectedMedia(chosen, tab));
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+            ),
+          );
+        },
+        onShare: (item) => unawaited(
+          _app.bridge.shareText(item.url.toString(), subject: item.displayTitle),
         ),
+        onBookmark: (item) {
+          final store = context.read<BrowserStore>();
+          final added = store.toggleBookmark(
+            item.url.toString(),
+            item.displayTitle,
+          );
+          _snack(added ? 'Kaydedildi' : 'Kayıtlılardan çıkarıldı');
+        },
       ),
     );
-  }
-
-  Future<void> _downloadSelectedMedia(
-    List<PageMedia> items,
-    _BrowserTab tab,
-  ) async {
-    if (items.length == 1) {
-      await _offerDownload(items.first.url, tab: tab);
-      return;
-    }
-    var added = 0;
-    for (final item in items) {
-      try {
-        await _app.addFromBrowser(
-          item.url,
-          page: tab.current,
-          userAgent: tab.desktopMode ? desktopUserAgent : null,
-        );
-        added++;
-      } on DownloadException {
-        // Geçersiz öğeyi atla, diğerleri kuyruğa eklensin.
-      }
-    }
-    _snack('$added medya öğesi kuyruğa eklendi');
   }
 
   @override
   Widget build(BuildContext context) {
     final store = context.watch<BrowserStore>();
+    final settings = context.watch<AppController>().settings;
     final tab = _active;
     final current = tab.current;
+    final host = normalizeAdblockHost(current?.host ?? '');
+    final sitePaused =
+        host.isNotEmpty && settings.adblockExceptions.contains(host);
     final bookmarked =
         current != null && store.isBookmarked(current.toString());
     final hasVideo =
@@ -796,10 +796,12 @@ class _BrowserPageState extends State<BrowserPage> {
               ? theme.colorScheme.onInverseSurface
               : null,
           titleSpacing: 8,
-          leading: tab.incognito
-              ? const Icon(Icons.visibility_off_outlined)
-              : null,
-          automaticallyImplyLeading: false,
+          leading: Padding(
+            padding: const EdgeInsets.only(left: 10),
+            child: tab.incognito
+                ? const Icon(Icons.visibility_off_outlined)
+                : const Center(child: AppLogo(size: 28)),
+          ),
           title: TextField(
             controller: _address,
             focusNode: _addressFocus,
@@ -811,8 +813,8 @@ class _BrowserPageState extends State<BrowserPage> {
               isDense: true,
               filled: true,
               hintText: tab.incognito
-                  ? 'Gizli arama veya adres'
-                  : 'Ara veya adres yazın',
+                  ? 'Gizli Google arama veya adres'
+                  : 'Google\'da ara veya adres yaz',
               prefixIcon: Icon(
                 current?.isScheme('https') == true
                     ? Icons.lock_outline
@@ -850,20 +852,33 @@ class _BrowserPageState extends State<BrowserPage> {
             PopupMenuButton<String>(
               onSelected: (value) => unawaited(_onMenu(value)),
               itemBuilder: (_) => [
-                PopupMenuItem(
+                const PopupMenuItem(
                   value: 'new_tab',
-                  child: const ListTile(
+                  child: ListTile(
                     leading: Icon(Icons.add),
                     title: Text('Yeni sekme'),
                   ),
                 ),
-                PopupMenuItem(
+                const PopupMenuItem(
                   value: 'new_private',
-                  child: const ListTile(
+                  child: ListTile(
                     leading: Icon(Icons.visibility_off_outlined),
                     title: Text('Yeni gizli sekme'),
                   ),
                 ),
+                CheckedPopupMenuItem(
+                  value: 'adblock_global',
+                  checked: settings.adblockEnabled,
+                  child: Text(
+                    'Reklam engelleyici (${tab.adblockedCount} engellendi)',
+                  ),
+                ),
+                if (host.isNotEmpty && !tab.showHome)
+                  CheckedPopupMenuItem(
+                    value: 'adblock_site',
+                    checked: !sitePaused,
+                    child: Text('$host için reklam engelle'),
+                  ),
                 PopupMenuItem(
                   value: 'bookmark',
                   enabled: !tab.showHome && current != null,
@@ -914,7 +929,10 @@ class _BrowserPageState extends State<BrowserPage> {
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(2),
             child: tab.progress < 100 && !tab.showHome
-                ? LinearProgressIndicator(value: tab.progress / 100, minHeight: 2)
+                ? LinearProgressIndicator(
+                    value: tab.progress / 100,
+                    minHeight: 2,
+                  )
                 : const SizedBox(height: 2),
           ),
         ),
@@ -928,7 +946,12 @@ class _BrowserPageState extends State<BrowserPage> {
                   controller: _tabs[i].controller,
                 ),
               ),
-            if (tab.showHome) _StartPage(onOpen: _load),
+            if (tab.showHome)
+              _StartPage(
+                searchEngine: settings.searchEngine,
+                onOpen: _load,
+                onSearch: _submitAddress,
+              ),
           ],
         ),
         bottomNavigationBar: tab.showHome
@@ -1002,6 +1025,15 @@ class _BrowserPageState extends State<BrowserPage> {
           'Uyarı: Android WebView çerez havuzunu paylaşır. Gizli sekme '
           'geçmişe yazılmaz ve kapatınca veriler temizlenir.',
         );
+      case 'adblock_global':
+        final next = !_app.settings.adblockEnabled;
+        await _app.updateSettings((s) => s.adblockEnabled = next);
+        _snack(
+          next ? 'Reklam engelleyici açıldı' : 'Reklam engelleyici kapatıldı',
+        );
+        if (!tab.showHome) await tab.controller.reload();
+      case 'adblock_site':
+        await _toggleSiteAdblock();
       case 'bookmark':
         if (current == null) return;
         final added = context.read<BrowserStore>().toggleBookmark(
@@ -1026,22 +1058,401 @@ class _BrowserPageState extends State<BrowserPage> {
   }
 }
 
-/// Hızlı erişim siteleri ve kaydedilenler.
-class _StartPage extends StatelessWidget {
-  const _StartPage({required this.onOpen});
+enum _MediaFilterChip { all, video, audio, image }
 
+class _MediaDetectionSheet extends StatefulWidget {
+  const _MediaDetectionSheet({
+    required this.page,
+    required this.pageTitle,
+    required this.rawMedia,
+    required this.proxy,
+    required this.onOfferPageMedia,
+    required this.onDownloadItem,
+    required this.onDownloadBatch,
+    required this.onPreview,
+    required this.onShare,
+    required this.onBookmark,
+  });
+
+  final Uri page;
+  final String pageTitle;
+  final List<PageMedia> rawMedia;
+  final String? proxy;
+  final Future<void> Function() onOfferPageMedia;
+  final Future<void> Function(DetectedMediaItem item, {bool paused})
+  onDownloadItem;
+  final Future<void> Function(List<DetectedMediaItem> items) onDownloadBatch;
+  final void Function(DetectedMediaItem item) onPreview;
+  final void Function(DetectedMediaItem item) onShare;
+  final void Function(DetectedMediaItem item) onBookmark;
+
+  @override
+  State<_MediaDetectionSheet> createState() => _MediaDetectionSheetState();
+}
+
+class _MediaDetectionSheetState extends State<_MediaDetectionSheet> {
+  List<DetectedMediaItem> _items = const [];
+  final Set<String> _selectedKeys = {};
+  _MediaFilterChip _filter = _MediaFilterChip.all;
+  bool _probing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _items = dedupeAndSortMedia([
+      for (final m in widget.rawMedia)
+        m.toDetectedItem(fallbackTitle: widget.pageTitle),
+    ]);
+    unawaited(_enrichManifests());
+  }
+
+  Future<void> _enrichManifests() async {
+    final candidates = _items
+        .where(
+          (i) =>
+              i.kind == DetectedMediaKind.hls ||
+              i.kind == DetectedMediaKind.dash ||
+              i.sizeBytes == null,
+        )
+        .take(8)
+        .toList();
+    if (candidates.isEmpty) return;
+    setState(() => _probing = true);
+    final expanded = <DetectedMediaItem>[..._items];
+    for (final c in candidates) {
+      try {
+        final found = await inspectMediaCandidate(
+          c.url,
+          headers: {'Referer': widget.page.toString()},
+          proxy: widget.proxy,
+          title: c.title,
+          timeout: const Duration(seconds: 6),
+        );
+        if (found.isNotEmpty) {
+          expanded.addAll(found);
+        }
+      } on DownloadException {
+        // Başarısız incelemede mevcut DOM kaydı korunur.
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _items = dedupeAndSortMedia(expanded);
+      _probing = false;
+    });
+  }
+
+  String _itemKey(DetectedMediaItem item) =>
+      '${item.url}|${item.kind.name}|${item.height ?? 0}';
+
+  List<DetectedMediaItem> get _filtered => _items.where((item) {
+    return switch (_filter) {
+      _MediaFilterChip.all => true,
+      _MediaFilterChip.video =>
+        item.kind == DetectedMediaKind.video ||
+            item.kind == DetectedMediaKind.hls ||
+            item.kind == DetectedMediaKind.dash,
+      _MediaFilterChip.audio => item.kind == DetectedMediaKind.audio,
+      _MediaFilterChip.image => item.kind == DetectedMediaKind.image,
+    };
+  }).toList();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final visible = _filtered;
+    final groups = <String, List<DetectedMediaItem>>{};
+    for (final item in visible) {
+      groups.putIfAbsent(item.resolutionGroup, () => []).add(item);
+    }
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.65,
+      minChildSize: 0.4,
+      maxChildSize: 0.92,
+      builder: (_, scrollController) => Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Row(
+              children: [
+                Text(
+                  'İndirilebilir Medyalar (${visible.length})',
+                  style: theme.textTheme.titleMedium,
+                ),
+                const Spacer(),
+                if (_probing)
+                  const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+              ],
+            ),
+          ),
+          if (isMediaSupported)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.smart_display_outlined),
+              title: const Text('Sayfa adresinden video/ses çözümle'),
+              subtitle: const Text('yt-dlp ile kalite ve boyut önizlemesi'),
+              onTap: () {
+                Navigator.pop(context);
+                unawaited(widget.onOfferPageMedia());
+              },
+            ),
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: [
+                for (final (chip, label) in const [
+                  (_MediaFilterChip.all, 'Tümü'),
+                  (_MediaFilterChip.video, 'Video'),
+                  (_MediaFilterChip.audio, 'Ses'),
+                  (_MediaFilterChip.image, 'Görsel'),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(label),
+                      selected: _filter == chip,
+                      onSelected: (_) => setState(() => _filter = chip),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: visible.isEmpty
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'Bu filtrede doğrudan indirilebilir medya bulunamadı. '
+                        'Sayfadaki videoyu yukarıdan yt-dlp ile çözümlemeyi '
+                        'deneyebilirsiniz. DRM korumalı akışlar indirilemez.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
+                : ListView(
+                    controller: scrollController,
+                    children: [
+                      for (final entry in groups.entries) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                          child: Text(
+                            entry.key,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                        for (final item in entry.value)
+                          _buildMediaRow(context, item),
+                      ],
+                    ],
+                  ),
+          ),
+          if (_selectedKeys.isNotEmpty)
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    TextButton(
+                      onPressed: () => setState(_selectedKeys.clear),
+                      child: const Text('Temizle'),
+                    ),
+                    const Spacer(),
+                    FilledButton.icon(
+                      icon: const Icon(Icons.download),
+                      label: Text('${_selectedKeys.length} öğeyi indir'),
+                      onPressed: () {
+                        final chosen = [
+                          for (final item in _items)
+                            if (_selectedKeys.contains(_itemKey(item)) &&
+                                !item.isDrmProtected)
+                              item,
+                        ];
+                        Navigator.pop(context);
+                        unawaited(widget.onDownloadBatch(chosen));
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMediaRow(BuildContext context, DetectedMediaItem item) {
+    final theme = Theme.of(context);
+    final key = _itemKey(item);
+    final selected = _selectedKeys.contains(key);
+    final icon = item.isDrmProtected
+        ? Icons.lock_outline
+        : switch (item.kind) {
+            DetectedMediaKind.audio => Icons.audiotrack,
+            DetectedMediaKind.image => Icons.image_outlined,
+            DetectedMediaKind.hls ||
+            DetectedMediaKind.dash ||
+            DetectedMediaKind.video => Icons.movie_outlined,
+            DetectedMediaKind.file => Icons.insert_drive_file_outlined,
+          };
+    final metaParts = <String>[
+      if (item.format != null) item.format!,
+      if (item.height != null) '${item.height}p',
+      item.sizeLabel,
+      if (item.hasSeparateAudio) 'Ses+Video',
+    ];
+    return ListTile(
+      leading: item.isDrmProtected
+          ? Icon(icon, color: theme.colorScheme.error)
+          : Checkbox(
+              value: selected,
+              onChanged: (checked) => setState(() {
+                if (checked == true) {
+                  _selectedKeys.add(key);
+                } else {
+                  _selectedKeys.remove(key);
+                }
+              }),
+            ),
+      title: Text(
+        item.displayTitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        item.isDrmProtected
+            ? (item.drmReason ?? 'DRM korumalı — indirilemez')
+            : metaParts.join(' · '),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!item.isDrmProtected) ...[
+            IconButton(
+              tooltip: 'Önizle',
+              icon: const Icon(Icons.play_circle_outline),
+              onPressed: () {
+                Navigator.pop(context);
+                widget.onPreview(item);
+              },
+            ),
+            IconButton(
+              tooltip: 'Diğer',
+              icon: const Icon(Icons.more_vert),
+              onPressed: () => unawaited(_showItemActions(item)),
+            ),
+          ],
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: item.isDrmProtected
+                  ? theme.colorScheme.surfaceContainerHigh
+                  : BrandColors.primary,
+              foregroundColor: item.isDrmProtected
+                  ? theme.colorScheme.onSurfaceVariant
+                  : Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            onPressed: item.isDrmProtected
+                ? null
+                : () {
+                    Navigator.pop(context);
+                    unawaited(widget.onDownloadItem(item));
+                  },
+            child: const Text('İndir'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showItemActions(DetectedMediaItem item) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.playlist_add),
+              title: const Text('Listeye ekle (duraklatılmış)'),
+              onTap: () {
+                Navigator.pop(ctx);
+                Navigator.pop(context);
+                unawaited(widget.onDownloadItem(item, paused: true));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.share_outlined),
+              title: const Text('Paylaş'),
+              onTap: () {
+                Navigator.pop(ctx);
+                widget.onShare(item);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.bookmark_add_outlined),
+              title: const Text('Kaydet'),
+              onTap: () {
+                Navigator.pop(ctx);
+                widget.onBookmark(item);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Google arama kutusu, hızlı erişim siteleri ve kaydedilenler.
+class _StartPage extends StatefulWidget {
+  const _StartPage({
+    required this.searchEngine,
+    required this.onOpen,
+    required this.onSearch,
+  });
+
+  final SearchEngine searchEngine;
   final void Function(Uri) onOpen;
+  final void Function(String) onSearch;
+
+  @override
+  State<_StartPage> createState() => _StartPageState();
+}
+
+class _StartPageState extends State<_StartPage> {
+  final _query = TextEditingController();
 
   static const _shortcuts = [
+    ('Google', 'https://www.google.com', Icons.search),
     ('YouTube', 'https://m.youtube.com', Icons.smart_display_outlined),
-    ('Instagram', 'https://www.instagram.com', Icons.camera_alt_outlined),
-    ('TikTok', 'https://www.tiktok.com', Icons.music_note_outlined),
-    ('X', 'https://x.com', Icons.alternate_email),
-    ('Facebook', 'https://m.facebook.com', Icons.facebook),
     ('Vimeo', 'https://vimeo.com', Icons.videocam_outlined),
     ('SoundCloud', 'https://soundcloud.com', Icons.graphic_eq),
     ('Dailymotion', 'https://www.dailymotion.com', Icons.ondemand_video),
+    ('TikTok', 'https://www.tiktok.com', Icons.music_note_outlined),
+    ('X', 'https://x.com', Icons.alternate_email),
+    ('Facebook', 'https://m.facebook.com', Icons.facebook),
   ];
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1052,6 +1463,38 @@ class _StartPage extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        const SizedBox(height: 12),
+        Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const AppLogo(size: 40),
+              const SizedBox(width: 12),
+              Text('NEJDownloader', style: theme.textTheme.headlineSmall),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _query,
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            filled: true,
+            hintText: '${widget.searchEngine.label} ile ara veya adres yaz',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: IconButton(
+              tooltip: 'Ara',
+              icon: const Icon(Icons.arrow_forward),
+              onPressed: () => widget.onSearch(_query.text),
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(28),
+              borderSide: BorderSide.none,
+            ),
+          ),
+          onSubmitted: widget.onSearch,
+        ),
+        const SizedBox(height: 20),
         Text('Hızlı erişim', style: theme.textTheme.titleSmall),
         const SizedBox(height: 8),
         GridView.count(
@@ -1062,7 +1505,7 @@ class _StartPage extends StatelessWidget {
             for (final (name, url, icon) in _shortcuts)
               InkWell(
                 borderRadius: BorderRadius.circular(12),
-                onTap: () => onOpen(Uri.parse(url)),
+                onTap: () => widget.onOpen(Uri.parse(url)),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -1097,7 +1540,7 @@ class _StartPage extends StatelessWidget {
                 Uri.tryParse(entry.url)?.host ?? entry.url,
                 maxLines: 1,
               ),
-              onTap: () => onOpen(Uri.parse(entry.url)),
+              onTap: () => widget.onOpen(Uri.parse(entry.url)),
             ),
         ],
         if (recent.isNotEmpty) ...[
@@ -1112,13 +1555,15 @@ class _StartPage extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              onTap: () => onOpen(Uri.parse(entry.url)),
+              onTap: () => widget.onOpen(Uri.parse(entry.url)),
             ),
         ],
         const SizedBox(height: 16),
         Text(
-          'İpucu: Bir bağlantıya veya görsele uzun basarak indirebilir, '
-          'yeni sekmede açabilir, paylaşabilir ya da kaydedebilirsiniz.',
+          'Dahili tarayıcı Android\'in yerel Chromium tabanlı WebView '
+          'motorunu kullanır (Google Chrome uygulamasından bağımsızdır). '
+          'Bir bağlantıya veya görsele uzun basarak indirebilir, paylaşabilir '
+          'ya da kaydedebilirsiniz.',
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),

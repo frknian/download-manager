@@ -113,7 +113,7 @@ class AppController extends ChangeNotifier {
 
   final StreamController<Uri> _browserRequests = StreamController.broadcast();
 
-  /// Uygulama içi tarayıcıda açılması istenen adresler (ör. Instagram girişi).
+  /// Uygulama içi tarayıcıda açılması istenen adresler.
   Stream<Uri> get browserRequests => _browserRequests.stream;
 
   void openInBrowser(Uri url) => _browserRequests.add(url);
@@ -677,92 +677,6 @@ class AppController extends ChangeNotifier {
   /// Aynı URL için aktif/kayıtlı (iptal edilmemiş) indirme varsa döndürür.
   DownloadTask? findDuplicate(Uri url) => queue.findByUrl(url);
 
-  /// Instagram hikayelerini oturum/çerez kullanmadan yalnızca herkese açık izinli
-  /// erişim varsa listelemeyi dener. Platform giriş isterse dürüst hata fırlatır.
-  Future<MediaInfo> probePublicStories(String username) async {
-    final url = instagramStoriesUrl(username);
-    try {
-      return await probeMedia(
-        url,
-        locateMediaTools(),
-        proxy: settings.proxy,
-        timeout: const Duration(seconds: 45),
-      );
-    } on DownloadException catch (e) {
-      final lower = e.message.toLowerCase();
-      if (lower.contains('login') ||
-          lower.contains('log in') ||
-          lower.contains('sign in') ||
-          lower.contains('oturum') ||
-          lower.contains('giriş') ||
-          lower.contains('401') ||
-          lower.contains('403') ||
-          lower.contains('cookies')) {
-        throw const MediaDownloadException(instagramPublicLoginRequiredMessage);
-      }
-      rethrow;
-    }
-  }
-
-  /// Instagram hikayelerini kullanıcının tarayıcıdaki oturumuyla listeler.
-  Future<MediaInfo> probeStories(String username) async {
-    final url = instagramStoriesUrl(username);
-    final cookies = await cookiesFileFor(url);
-    if (cookies == null) {
-      throw const MediaDownloadException(instagramLoginMessage);
-    }
-    return probeMedia(
-      url,
-      locateMediaTools(),
-      proxy: settings.proxy,
-      cookiesFile: cookies,
-      timeout: const Duration(seconds: 90),
-    );
-  }
-
-  /// Seçilen hikaye öğelerini indirme listesine ekler. Videolar yt-dlp ile sırası
-  /// verilerek, görüntüler doğrudan dosya olarak iner.
-  Future<int> addStories(String username, List<MediaItem> items) async {
-    final url = instagramStoriesUrl(username);
-    final cookies = await cookiesFileFor(url);
-    final folder = p.join(
-      settings.downloadDirectory,
-      sanitizeFileName('Instagram - $username'),
-    );
-    var added = 0;
-    for (final item in items) {
-      if (item.isVideo) {
-        queue.add(
-          DownloadRequest(
-            url: url,
-            directory: folder,
-            segments: settings.segments,
-            media: MediaOptions(cookiesFile: cookies, playlistItem: item.index),
-          ),
-        );
-      } else if (item.imageUrl case final image?) {
-        final imageUri = Uri.parse(image);
-        final ext = p.extension(imageUri.path).isEmpty
-            ? '.jpg'
-            : p.extension(imageUri.path);
-        queue.add(
-          DownloadRequest(
-            url: imageUri,
-            directory: folder,
-            fileName: sanitizeFileName('${username}_${item.id}$ext'),
-            segments: 1,
-            headers: {'Referer': 'https://www.instagram.com/'},
-          ),
-        );
-      } else {
-        continue;
-      }
-      added++;
-    }
-    _askNotificationOnce();
-    return added;
-  }
-
   /// Seçilen `.torrent` dosyasını uygulama klasörüne kopyalar: kaynak silinse veya
   /// geçici olsa da indirme uygulama yeniden açıldığında sürebilir.
   Future<Uri> importTorrentFile(String path) async {
@@ -791,38 +705,4 @@ class AppController extends ChangeNotifier {
     unawaited(_browserRequests.close());
     super.dispose();
   }
-}
-
-/// Instagram oturumu tarayıcıda açılmamışsa gösterilir.
-const String instagramLoginMessage =
-    'Hikayeleri görmek için önce uygulamanın tarayıcısında Instagram\'a '
-    'giriş yapın.';
-
-/// Hesapsız/oturumsuz denemede platform giriş zorunlu tutarsa gösterilir.
-const String instagramPublicLoginRequiredMessage =
-    'Instagram bu hikaye için giriş yapılmasını zorunlu tutuyor. Oturumsuz '
-    'erişim garanti edilmez; isteğe bağlı olarak tarayıcıda giriş yapıp '
-    '"Oturumlu" kipini kullanabilirsiniz.';
-
-/// Kullanıcı adı, profil veya hikaye adresinden hikaye listesinin adresi.
-Uri instagramStoriesUrl(String input) =>
-    Uri.parse('https://www.instagram.com/stories/${instagramUsername(input)}/');
-
-/// "@ad", "ad", profil veya hikaye bağlantısından kullanıcı adını çıkarır; geçersizse
-/// [FormatException].
-String instagramUsername(String input) {
-  var text = input.trim();
-  final uri = Uri.tryParse(text);
-  if (uri != null && uri.host.toLowerCase().contains('instagram.com')) {
-    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
-    if (segments.isNotEmpty && segments.first == 'stories') {
-      segments.removeAt(0);
-    }
-    text = segments.isEmpty ? '' : segments.first;
-  }
-  text = text.replaceFirst(RegExp(r'^@'), '').toLowerCase();
-  if (!RegExp(r'^[a-z0-9._]{1,30}$').hasMatch(text)) {
-    throw const FormatException('Geçerli bir Instagram kullanıcı adı girin');
-  }
-  return text;
 }

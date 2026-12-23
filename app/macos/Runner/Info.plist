@@ -13,9 +13,9 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleDisplayName</key>
-	<string>NJ Downloader Manager</string>
+	<string>NEJDownloader</string>
 	<key>CFBundleName</key>
-	<string>NJ Downloader Manager</string>
+	<string>NEJDownloader</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

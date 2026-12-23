@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "NJ Downloader Manager Connector",
-  "version": "1.2.0",
-  "description": "Connects Chrome, Brave, and Edge downloads to the local NJ Downloader Manager app with live queue status.",
+  "name": "NEJDownloader Connector",
+  "version": "1.3.0",
+  "description": "Connects Chrome, Brave, and Edge downloads to the local NEJDownloader app with live queue status.",
   "permissions": [
     "downloads",
     "contextMenus",
@@ -16,7 +16,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "NJ Downloader Manager",
+    "default_title": "NEJDownloader",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import 'src/android_media_engine.dart';
 import 'src/app_controller.dart';
 import 'src/browser/browser_store.dart';
+import 'src/settings.dart';
 import 'src/ui/home_page.dart';
 import 'src/ui/logo.dart';
 
@@ -36,22 +37,93 @@ Future<void> main() async {
   );
 }
 
+/// Saf beyaz açık tema ve saf siyah koyu tema üreticileri.
+ThemeData buildLightTheme() {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: BrandColors.primary,
+    brightness: Brightness.light,
+  ).copyWith(
+    primary: BrandColors.primary,
+    onPrimary: BrandColors.pureWhite,
+    surface: BrandColors.pureWhite,
+    surfaceContainerLowest: BrandColors.pureWhite,
+    surfaceContainerLow: const Color(0xFFFAFAFC),
+    surfaceContainer: BrandColors.lightSurface,
+    surfaceContainerHigh: const Color(0xFFECECEF),
+  );
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: BrandColors.pureWhite,
+    appBarTheme: const AppBarTheme(
+      backgroundColor: BrandColors.pureWhite,
+      foregroundColor: Color(0xFF111114),
+      surfaceTintColor: Colors.transparent,
+    ),
+    cardTheme: const CardThemeData(color: BrandColors.lightSurface),
+    navigationBarTheme: const NavigationBarThemeData(
+      backgroundColor: BrandColors.pureWhite,
+      surfaceTintColor: Colors.transparent,
+    ),
+    bottomAppBarTheme: const BottomAppBarThemeData(
+      color: BrandColors.pureWhite,
+      surfaceTintColor: Colors.transparent,
+    ),
+  );
+}
+
+ThemeData buildDarkTheme() {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: BrandColors.gradientTop,
+    brightness: Brightness.dark,
+  ).copyWith(
+    primary: BrandColors.gradientTop,
+    onPrimary: BrandColors.pureWhite,
+    surface: BrandColors.pureBlack,
+    surfaceContainerLowest: BrandColors.pureBlack,
+    surfaceContainerLow: const Color(0xFF0A0A0C),
+    surfaceContainer: BrandColors.darkSurface,
+    surfaceContainerHigh: const Color(0xFF1A1A1E),
+  );
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: BrandColors.pureBlack,
+    appBarTheme: const AppBarTheme(
+      backgroundColor: BrandColors.pureBlack,
+      foregroundColor: BrandColors.pureWhite,
+      surfaceTintColor: Colors.transparent,
+    ),
+    cardTheme: const CardThemeData(color: BrandColors.darkSurface),
+    navigationBarTheme: const NavigationBarThemeData(
+      backgroundColor: BrandColors.pureBlack,
+      surfaceTintColor: Colors.transparent,
+    ),
+    bottomAppBarTheme: const BottomAppBarThemeData(
+      color: BrandColors.pureBlack,
+      surfaceTintColor: Colors.transparent,
+    ),
+  );
+}
+
 class DownloadManagerApp extends StatelessWidget {
   const DownloadManagerApp({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final mode = context.select<AppController, AppThemeMode>(
+      (c) => c.settings.themeMode,
+    );
     return MaterialApp(
-      title: 'NJ Downloader Manager',
+      title: 'NEJDownloader',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorSchemeSeed: BrandColors.primary,
-        brightness: Brightness.light,
-      ),
-      darkTheme: ThemeData(
-        colorSchemeSeed: BrandColors.primary,
-        brightness: Brightness.dark,
-      ),
+      themeMode: switch (mode) {
+        AppThemeMode.system => ThemeMode.system,
+        AppThemeMode.light => ThemeMode.light,
+        AppThemeMode.dark => ThemeMode.dark,
+      },
+      theme: buildLightTheme(),
+      darkTheme: buildDarkTheme(),
       home: const HomePage(),
     );
   }
