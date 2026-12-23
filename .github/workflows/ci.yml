@@ -470,9 +470,18 @@ jobs:
             adb logcat -c
             adb shell am start -W -n dev.dmapp.download_manager/.MainActivity
             sleep 6
-            PID=$(adb shell pidof dev.dmapp.download_manager | tr -d '\r')
+            PID=$(adb shell pidof dev.dmapp.download_manager | tr -d '\r' || true)
             echo "RUNNING_PID=$PID"
-            test -n "$PID"
+            if [ -z "$PID" ]; then
+              echo "=== PROCESS NOT RUNNING: DUMPING DIAGNOSTICS ==="
+              adb shell dumpsys activity processes | grep -A 5 -i "dmapp" || true
+              adb shell ps -A | grep -i "dmapp" || true
+              echo "=== LOGCAT (AndroidRuntime / flutter / System.err / DEBUG / chromium) ==="
+              adb logcat -d -v time -s AndroidRuntime:E flutter:V System.err:W DEBUG:F ActivityManager:I Process:I libc:F || true
+              echo "=== LOGCAT TAIL (last 120 lines) ==="
+              adb logcat -d -v time -t 120 || true
+              exit 1
+            fi
             FATAL=$(adb logcat -d -s AndroidRuntime:E | grep -E "FATAL EXCEPTION" || true)
             if [ -n "$FATAL" ]; then
               adb logcat -d -s AndroidRuntime:E
