@@ -1,0 +1,96 @@
+name: Android APK (arm64 test/sideload)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing GitHub Release tag to attach APK to (e.g. v1.2.1)"
+        required: true
+        default: "v1.2.1"
+        type: string
+      upload_to_release:
+        description: "Upload verified APK and SHA-256 checksum to the release"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-arm64:
+    name: Build & verify Android arm64 APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.9"
+          channel: stable
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses >/dev/null || true
+
+      - name: Analyze & test app
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test --reporter=expanded
+
+      - name: Build release APK (arm64-v8a)
+        working-directory: app
+        run: |
+          flutter build apk --release --split-per-abi --target-platform android-arm64
+
+      - name: Package, verify signature, metadata, and SHA-256
+        id: verify
+        run: |
+          mkdir -p dist
+          SRC="app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          test -f "$SRC"
+          APK="dist/NJDownloaderManager-android-arm64-debug-signed.apk"
+          cp "$SRC" "$APK"
+
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          echo "Using build-tools: $BUILD_TOOLS"
+
+          echo "=== apksigner verify ==="
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+
+          echo "=== aapt dump badging ==="
+          BADGING=$("$BUILD_TOOLS/aapt" dump badging "$APK")
+          echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:|application-label:)"
+
+          echo "$BADGING" | grep -q "name='dev.dmapp.download_manager'"
+          echo "$BADGING" | grep -q "arm64-v8a"
+
+          (cd dist && sha256sum NJDownloaderManager-android-arm64-debug-signed.apk > NJDownloaderManager-android-arm64-debug-signed.apk.sha256)
+          echo "=== SHA-256 ==="
+          cat dist/NJDownloaderManager-android-arm64-debug-signed.apk.sha256
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nj-downloader-manager-android-arm64
+          path: dist/*
+
+      - name: Upload APK and checksum to GitHub Release
+        if: ${{ inputs.upload_to_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload "$TAG" \
+            dist/NJDownloaderManager-android-arm64-debug-signed.apk \
+            dist/NJDownloaderManager-android-arm64-debug-signed.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
+          echo "Uploaded Android arm64 test/sideload APK to release $TAG."
