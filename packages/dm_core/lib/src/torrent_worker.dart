@@ -397,7 +397,12 @@ Future<String> _finalize(String folder, TorrentModel model) async {
   final name = sanitizeFileName(model.name);
   final inner = model.files.length == 1
       ? p.join(folder, p.joinAll(model.files.single.path.split('/')))
-      : p.join(folder, model.name);
+      : p.join(folder, sanitizeFileName(model.name));
+  if (!p.isWithin(folder, inner)) {
+    throw InvalidTorrentException(
+      'Torrent güvensiz hedef yolu içeriyor: ${model.name}',
+    );
+  }
   final isFile = await File(inner).exists();
   if (!isFile && !await Directory(inner).exists()) {
     throw DiskException('İndirilen içerik bulunamadı: $inner');

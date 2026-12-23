@@ -167,24 +167,27 @@ Future<void> segmentWorkerMain(WorkerConfig config) async {
     await file.setPosition(config.useRange ? config.start + written : 0);
 
     final uri = Uri.parse(config.url);
-    final request = await client.getUrl(uri).timeout(config.connectionTimeout);
-    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-    config.headers.forEach(request.headers.set);
+    final reqHeaders = <String, String>{...config.headers};
     if (config.useRange) {
       final from = config.start + written;
-      request.headers.set(
-        HttpHeaders.rangeHeader,
-        config.end == -1 ? 'bytes=$from-' : 'bytes=$from-${config.end}',
-      );
+      reqHeaders[HttpHeaders.rangeHeader] =
+          config.end == -1 ? 'bytes=$from-' : 'bytes=$from-${config.end}';
       // Dosya değiştiyse sunucu parça yerine 200 döndürür. Zayıf ETag If-Range'de
       // kullanılamaz, o durumda Last-Modified'a geçilir.
       final validator = _ifRangeValidator(config.etag, config.lastModified);
       if (validator != null) {
-        request.headers.set(HttpHeaders.ifRangeHeader, validator);
+        reqHeaders[HttpHeaders.ifRangeHeader] = validator;
       }
     }
 
-    final response = await request.close().timeout(config.connectionTimeout);
+    final opened = await openUrlFollowingRedirects(
+      client,
+      'GET',
+      uri,
+      headers: reqHeaders,
+      timeout: config.connectionTimeout,
+    );
+    final response = opened.response;
     _checkResponse(response, config, written);
 
     final limiter = Stopwatch()..start();

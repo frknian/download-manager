@@ -139,10 +139,10 @@ class CaptureServer {
         return await _handleDownload(request);
       }
       await _reply(response, HttpStatus.notFound, 'not_found');
-    } on Object catch (e) {
-      // Tek bir bozuk istek sunucuyu düşürmemeli.
+    } on Object {
+      // Tek bir bozuk istek sunucuyu düşürmemeli; iç ayrıntı sızdırılmaz.
       try {
-        await _reply(response, HttpStatus.internalServerError, 'internal: $e');
+        await _reply(response, HttpStatus.internalServerError, 'internal_error');
       } on Object {
         // Yanıt zaten kapanmış.
       }

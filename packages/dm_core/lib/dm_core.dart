@@ -41,7 +41,14 @@ export 'src/metadata_store.dart'
         partPathFor,
         stripSensitiveHeaders;
 export 'src/models.dart';
-export 'src/probe.dart' show ProbeResult, probeUrl, validateDownloadUri;
+export 'src/probe.dart'
+    show
+        ProbeResult,
+        isSameOrigin,
+        openUrlFollowingRedirects,
+        probeUrl,
+        validateDownloadUri,
+        withoutCredentialHeaders;
 export 'src/queue.dart';
 export 'src/retry.dart' show RetryPolicy;
 export 'src/segment.dart' show Segment, planSegments;

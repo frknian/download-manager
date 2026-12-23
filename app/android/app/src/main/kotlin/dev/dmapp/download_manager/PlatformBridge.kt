@@ -151,12 +151,13 @@ class PlatformBridge(
     }
 
     private fun copyToMediaStore(source: File, name: String): String {
+        val safeName = sanitizeDisplayName(name)
         val resolver = context.contentResolver
-        val extension = name.substringAfterLast('.', "").lowercase()
+        val extension = safeName.substringAfterLast('.', "").lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
             ?: "application/octet-stream"
         val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.DISPLAY_NAME, safeName)
             put(MediaStore.Downloads.MIME_TYPE, mime)
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
@@ -220,11 +221,32 @@ class PlatformBridge(
     }
 
     private fun resolveUri(uri: String?, path: String?): Uri? {
-        if (uri != null) return Uri.parse(uri)
+        if (uri != null) {
+            val parsed = Uri.parse(uri)
+            return if (parsed.scheme.equals("content", ignoreCase = true)) parsed else null
+        }
         if (path == null) return null
-        val file = File(path)
-        if (!file.exists()) return null
+        val file = File(path).canonicalFile
+        if (!file.exists() || !isInsideAllowedDownloads(file)) return null
         return FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    }
+
+    private fun isInsideAllowedDownloads(file: File): Boolean {
+        val roots = listOfNotNull(
+            context.getExternalFilesDir(null)?.let { File(it, "downloads").canonicalFile },
+            File(context.filesDir, "downloads").canonicalFile,
+        )
+        return roots.any { root ->
+            file.path == root.path || file.path.startsWith(root.path + File.separator)
+        }
+    }
+
+    private fun sanitizeDisplayName(raw: String): String {
+        val base = raw.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("""[\x00-\x1f\x7f<>:"|?*]"""), "_")
+            .trim()
+            .trimEnd('.', ' ')
+        return if (base.isEmpty() || base == "." || base == "..") "download" else base
     }
 
     private fun startChooser(intent: Intent, result: MethodChannel.Result) {

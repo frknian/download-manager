@@ -62,8 +62,8 @@ class YtDlpBridge(
                 val id = call.argument<String>("id")
                 val args = call.argument<List<String>>("args").orEmpty()
                 val url = call.argument<String>("url")
-                if (url == null) {
-                    result.error("bad_args", "url gerekli", null)
+                if (url == null || !(url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))) {
+                    result.error("bad_args", "yalnızca http/https url kabul edilir", null)
                     return
                 }
                 background(result) { execute(id, args, url, streaming = call.method == "start") }

@@ -1,12 +1,12 @@
-name: Android APK (arm64 test/sideload)
+name: Android APK (standalone arm64 security-hardened)
 
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Existing GitHub Release tag to attach APK to (e.g. v1.2.1)"
+        description: "Existing GitHub Release tag to attach APK to (e.g. v1.2.2)"
         required: true
-        default: "v1.2.1"
+        default: "v1.2.2"
         type: string
       upload_to_release:
         description: "Upload verified APK and SHA-256 checksum to the release"
@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   build-android-arm64:
-    name: Build & verify Android arm64 APK
+    name: Build, audit & verify Android standalone arm64 APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,22 +44,24 @@ jobs:
           flutter analyze
           flutter test --reporter=expanded
 
-      - name: Build release APK (arm64-v8a)
+      - name: Build standalone release APK (arm64-v8a, no split)
         working-directory: app
         run: |
-          flutter build apk --release --split-per-abi --target-platform android-arm64
+          flutter build apk --release --target-platform android-arm64
 
-      - name: Package, verify signature, metadata, and SHA-256
-        id: verify
+      - name: Verify zipalign (16KB), apksigner, manifest, ELF 16KB, and SHA-256
         run: |
           mkdir -p dist
-          SRC="app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          SRC="app/build/app/outputs/flutter-apk/app-release.apk"
           test -f "$SRC"
-          APK="dist/NJDownloaderManager-android-arm64-debug-signed.apk"
+          APK="dist/NJDownloaderManager-android-arm64-standalone-debug-signed.apk"
           cp "$SRC" "$APK"
 
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           echo "Using build-tools: $BUILD_TOOLS"
+
+          echo "=== zipalign -c -P 16 -v 4 ==="
+          "$BUILD_TOOLS/zipalign" -c -P 16 -v 4 "$APK" | tail -n 20
 
           echo "=== apksigner verify ==="
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
@@ -67,18 +69,45 @@ jobs:
           echo "=== aapt dump badging ==="
           BADGING=$("$BUILD_TOOLS/aapt" dump badging "$APK")
           echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:|application-label:)"
-
           echo "$BADGING" | grep -q "name='dev.dmapp.download_manager'"
           echo "$BADGING" | grep -q "arm64-v8a"
 
-          (cd dist && sha256sum NJDownloaderManager-android-arm64-debug-signed.apk > NJDownloaderManager-android-arm64-debug-signed.apk.sha256)
+          echo "=== ELF 16KB alignment check ==="
+          python3 - "$APK" <<'EOF'
+          import struct, sys, zipfile
+          bad = []
+          with zipfile.ZipFile(sys.argv[1], "r") as z:
+              for info in z.infolist():
+                  if not info.filename.endswith(".so"):
+                      continue
+                  data = z.read(info.filename)
+                  if data[:4] != b"\x7fELF" or data[4] != 2:
+                      print(f"NON-ELF/ASSET: {info.filename} ({info.file_size} B)")
+                      continue
+                  e_phoff = struct.unpack_from("<Q", data, 32)[0]
+                  e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+                  min_align = None
+                  for idx in range(e_phnum):
+                      off = e_phoff + idx * e_phentsize
+                      if struct.unpack_from("<I", data, off)[0] == 1:
+                          pa = struct.unpack_from("<Q", data, off + 48)[0]
+                          min_align = pa if min_align is None else min(min_align, pa)
+                  status = "OK" if (min_align is None or min_align >= 16384) else "FAIL"
+                  print(f"  {status:4} align={min_align} {info.filename}")
+                  if status == "FAIL":
+                      bad.append(info.filename)
+          if bad:
+              sys.exit(f"16KB alignment FAILED: {bad}")
+          EOF
+
+          (cd dist && sha256sum NJDownloaderManager-android-arm64-standalone-debug-signed.apk > NJDownloaderManager-android-arm64-standalone-debug-signed.apk.sha256)
           echo "=== SHA-256 ==="
-          cat dist/NJDownloaderManager-android-arm64-debug-signed.apk.sha256
+          cat dist/NJDownloaderManager-android-arm64-standalone-debug-signed.apk.sha256
           ls -lh dist/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: nj-downloader-manager-android-arm64
+          name: nj-downloader-manager-android-arm64-standalone
           path: dist/*
 
       - name: Upload APK and checksum to GitHub Release
@@ -89,8 +118,8 @@ jobs:
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           gh release upload "$TAG" \
-            dist/NJDownloaderManager-android-arm64-debug-signed.apk \
-            dist/NJDownloaderManager-android-arm64-debug-signed.apk.sha256 \
+            dist/NJDownloaderManager-android-arm64-standalone-debug-signed.apk \
+            dist/NJDownloaderManager-android-arm64-standalone-debug-signed.apk.sha256 \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
-          echo "Uploaded Android arm64 test/sideload APK to release $TAG."
+          echo "Uploaded standalone Android arm64 APK to release $TAG."

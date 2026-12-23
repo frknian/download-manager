@@ -161,6 +161,73 @@ int? parseContentRangeStart(String? value) {
   return match == null ? null : int.tryParse(match[1]!);
 }
 
+/// İki URI aynı origin'e (şema, host, etkin port) ait mi?
+bool isSameOrigin(Uri a, Uri b) {
+  int effectivePort(Uri u) =>
+      u.hasPort ? u.port : (u.isScheme('https') ? 443 : 80);
+  return a.scheme.toLowerCase() == b.scheme.toLowerCase() &&
+      a.host.toLowerCase() == b.host.toLowerCase() &&
+      effectivePort(a) == effectivePort(b);
+}
+
+/// Hassas başlıkları (Authorization, Cookie, Proxy-Authorization) temizler.
+Map<String, String> withoutCredentialHeaders(Map<String, String> headers) {
+  const sensitive = {'authorization', 'cookie', 'proxy-authorization'};
+  return {
+    for (final entry in headers.entries)
+      if (!sensitive.contains(entry.key.toLowerCase())) entry.key: entry.value,
+  };
+}
+
+/// Yönlendirmeleri güvenli biçimde takip eder:
+/// - `followRedirects = false` kullanarak her sıçramayı denetler.
+/// - Yalnızca `http`/`https` hedeflere izin verir (`file://` vb. reddeder).
+/// - Origin değiştiğinde `Authorization`, `Cookie` ve `Proxy-Authorization` başlıklarını düşürür.
+/// - En fazla [maxRedirects] yönlendirme izler.
+Future<({HttpClientResponse response, Uri finalUri})>
+    openUrlFollowingRedirects(
+  HttpClient client,
+  String method,
+  Uri startUri, {
+  Map<String, String> headers = const {},
+  Duration timeout = const Duration(seconds: 20),
+  int maxRedirects = 10,
+}) async {
+  var currentUri = startUri;
+  var currentHeaders = Map<String, String>.from(headers);
+
+  for (var hop = 0; hop <= maxRedirects; hop++) {
+    validateDownloadUri(currentUri);
+    final request = await client.openUrl(method, currentUri).timeout(timeout);
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+    currentHeaders.forEach(request.headers.set);
+    final response = await request.close().timeout(timeout);
+
+    final status = response.statusCode;
+    final isRedirect = status == HttpStatus.movedPermanently ||
+        status == HttpStatus.found ||
+        status == HttpStatus.seeOther ||
+        status == HttpStatus.temporaryRedirect ||
+        status == HttpStatus.permanentRedirect;
+    if (!isRedirect) {
+      return (response: response, finalUri: currentUri);
+    }
+    final location = response.headers.value(HttpHeaders.locationHeader);
+    await _discard(response);
+    if (location == null || location.isEmpty) {
+      return (response: response, finalUri: currentUri);
+    }
+    final nextUri = currentUri.resolve(location);
+    validateDownloadUri(nextUri);
+    if (!isSameOrigin(currentUri, nextUri)) {
+      currentHeaders = withoutCredentialHeaders(currentHeaders);
+    }
+    currentUri = nextUri;
+  }
+  throw NetworkException('Çok fazla yönlendirme (>$maxRedirects): $startUri');
+}
+
 class _Sent {
   _Sent(this.response, this.finalUri);
   final HttpClientResponse response;
@@ -174,11 +241,14 @@ Future<_Sent> _send(
   Map<String, String> headers,
   Duration timeout,
 ) async {
-  final request = await client.openUrl(method, uri).timeout(timeout);
-  request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-  headers.forEach(request.headers.set);
-  final response = await request.close().timeout(timeout);
-  return _Sent(response, resolveFinalUri(uri, response));
+  final result = await openUrlFollowingRedirects(
+    client,
+    method,
+    uri,
+    headers: headers,
+    timeout: timeout,
+  );
+  return _Sent(result.response, result.finalUri);
 }
 
 /// Yönlendirme zincirini izleyip son adresi hesaplar.
