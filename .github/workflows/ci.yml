@@ -162,7 +162,7 @@ jobs:
           /tmp/osv-scanner scan \
             --lockfile=packages/dm_core/pubspec.lock \
             --lockfile=app/pubspec.lock \
-            --sbom=dist/nj-downloader-manager-sbom.cdx.json \
+            -L dist/nj-downloader-manager-sbom.cdx.json \
             --format=json > dist/osv-report.json
           RC=$?
           set -e
@@ -415,8 +415,8 @@ jobs:
           echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:|application-label:)"
           echo "$BADGING" | grep -q "name='dev.dmapp.download_manager'"
           echo "$BADGING" | grep -q "arm64-v8a"
-          echo "$BADGING" | grep -q "versionCode='2007'"
-          echo "$BADGING" | grep -q "versionName='1.2.4'"
+          echo "$BADGING" | grep -q "versionCode='2008'"
+          echo "$BADGING" | grep -q "versionName='1.2.5'"
           python3 - "$APK" <<'EOF'
           import struct, sys, zipfile
           bad = []
@@ -444,8 +444,18 @@ jobs:
           (cd dist && sha256sum NJDownloaderManager-android-arm64-release.apk > NJDownloaderManager-android-arm64-release.apk.sha256)
           cat dist/NJDownloaderManager-android-arm64-release.apk.sha256
           ls -lh dist/
+      - name: Enable KVM for Android emulator
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm
+            ls -l /dev/kvm
+          else
+            echo "NO_DEV_KVM"
+          fi
       - name: Clean install & launch smoke on hosted Android API 35 x86_64 emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: default

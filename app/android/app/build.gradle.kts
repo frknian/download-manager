@@ -102,4 +102,23 @@ dependencies {
     // GPL-3.0: yt-dlp, Python ve ffmpeg'i Android'e getirir (bkz. DECISIONS.md).
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+    // Transitive CVE patches flagged by OSV-Scanner v2.8.1 (see SECURITY_AUDIT.md).
+    implementation(platform("com.fasterxml.jackson:jackson-bom:2.23.1"))
+    constraints {
+        implementation("org.apache.commons:commons-compress:1.28.0") {
+            because("Patch 7 OSV vulnerabilities in transitive commons-compress 1.12")
+        }
+        implementation("commons-io:commons-io:2.22.0") {
+            because("Patch 2 OSV vulnerabilities in transitive commons-io 2.5")
+        }
+        implementation("com.fasterxml.jackson.core:jackson-core:2.23.1") {
+            because("Patch 4 OSV vulnerabilities in transitive jackson-core 2.11.1")
+        }
+        implementation("com.fasterxml.jackson.core:jackson-databind:2.23.1") {
+            because("Patch 15 OSV vulnerabilities in transitive jackson-databind 2.11.1")
+        }
+        implementation("com.google.guava:guava:33.8.0-android") {
+            because("Patch GHSA-xxph-c9ww-hj94 in transitive guava 33.3.1-android")
+        }
+    }
 }
