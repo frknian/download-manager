@@ -150,6 +150,5 @@ jobs:
           gh release upload "$TAG" \
             dist/NJDownloaderManager-android-arm64-release.apk \
             dist/NJDownloaderManager-android-arm64-release.apk.sha256 \
-            --repo "$GITHUB_REPOSITORY" \
-            --clobber
+            --repo "$GITHUB_REPOSITORY"
           echo "Uploaded permanently signed standalone Android arm64 APK to release $TAG."

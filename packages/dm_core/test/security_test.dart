@@ -30,6 +30,13 @@ void main() {
         ),
         isFalse,
       );
+      final downgraded = withoutCredentialHeaders(const {
+        'Authorization': 'Bearer tok',
+        'Cookie': 'sid=1',
+        'Proxy-Authorization': 'Basic abc',
+        'Accept': '*/*',
+      });
+      expect(downgraded, {'Accept': '*/*'});
       expect(
         isSameOrigin(
           Uri.parse('http://127.0.0.1:8001/1'),
