@@ -30,7 +30,7 @@ jobs:
         run: dart test --reporter=expanded
 
   security-scan:
-    name: Security scan (OSV + SBOM)
+    name: Security scan (OSV Dart+Maven + CycloneDX SBOM)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,19 +42,22 @@ jobs:
         with:
           flutter-version: "3.47.9"
           channel: stable
-      - name: Resolve Dart & Gradle dependencies
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+      - name: Resolve Dart & Android Gradle transitive dependencies
         run: |
           (cd packages/dm_core && dart pub get)
-          (cd app && flutter pub get)
-          (cd app/android && ./gradlew app:dependencies --configuration releaseRuntimeClasspath --no-daemon > ../../gradle-deps.txt)
-      - name: Generate CycloneDX-style SBOM inventory
+          (cd app && flutter pub get && flutter build apk --config-only)
+          (cd app/android && gradle app:dependencies --configuration releaseRuntimeClasspath --no-daemon > ../../gradle-deps.txt)
+      - name: Generate CycloneDX 1.5 SBOM (Dart Pub + Gradle Maven + Embedded)
         run: |
           mkdir -p dist
           python3 - <<'EOF'
           import json, re, datetime
 
-          def parse_pubspec_lock(path, scope):
-              out = []
+          def parse_pubspec_lock(path):
+              out = {}
               cur = None
               with open(path, encoding="utf-8") as f:
                   for line in f:
@@ -64,46 +67,103 @@ jobs:
                       elif cur:
                           vm = re.match(r'^    version:\s*"([^"]+)"', line)
                           if vm:
-                              out.append({"ecosystem": "Pub", "scope": scope, "name": cur, "version": vm.group(1)})
+                              out[cur] = vm.group(1)
                               cur = None
               return out
 
-          gradle = []
-          seen_g = set()
+          pub_pkgs = {}
+          pub_pkgs.update(parse_pubspec_lock("packages/dm_core/pubspec.lock"))
+          pub_pkgs.update(parse_pubspec_lock("app/pubspec.lock"))
+
+          maven_pkgs = {}
           with open("gradle-deps.txt", encoding="utf-8") as f:
               for line in f:
-                  m = re.search(r"[+\\]---\s+([a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+):([^\s(]+)", line)
+                  m = re.search(r"[+\\]---\s+([a-zA-Z0-9_.-]+):([a-zA-Z0-9_.-]+):([^\s(]+)(?:\s*->\s*([^\s(]+))?", line)
                   if m:
-                      coord = f"{m.group(1)}:{m.group(2)}"
-                      if coord not in seen_g:
-                          seen_g.add(coord)
-                          gradle.append({"ecosystem": "Maven", "scope": "android-releaseRuntimeClasspath", "name": m.group(1), "version": m.group(2)})
+                      group, artifact = m.group(1), m.group(2)
+                      version = m.group(4) or m.group(3)
+                      if version not in ("(*)", "(c)") and not version.startswith("{"):
+                          maven_pkgs[(group, artifact)] = version
+
+          components = []
+          for name, ver in sorted(pub_pkgs.items()):
+              components.append({
+                  "type": "library",
+                  "name": name,
+                  "version": ver,
+                  "purl": f"pkg:pub/{name}@{ver}",
+              })
+          for (group, artifact), ver in sorted(maven_pkgs.items()):
+              components.append({
+                  "type": "library",
+                  "group": group,
+                  "name": artifact,
+                  "version": ver,
+                  "purl": f"pkg:maven/{group}/{artifact}@{ver}",
+              })
+
+          # Embedded native runtimes and vendored code documented transparently.
+          embedded = [
+              {
+                  "type": "library",
+                  "group": "io.github.junkfood02.youtubedl-android",
+                  "name": "library",
+                  "version": "0.18.1",
+                  "purl": "pkg:maven/io.github.junkfood02.youtubedl-android/library@0.18.1",
+                  "licenses": [{"license": {"id": "GPL-3.0-only"}}],
+                  "description": "Bundles embedded Python and yt-dlp archives (libpython.zip.so); OSV does not auto-index binary .zip.so interiors.",
+              },
+              {
+                  "type": "library",
+                  "group": "io.github.junkfood02.youtubedl-android",
+                  "name": "ffmpeg",
+                  "version": "0.18.1",
+                  "purl": "pkg:maven/io.github.junkfood02.youtubedl-android/ffmpeg@0.18.1",
+                  "licenses": [{"license": {"id": "GPL-3.0-only"}}],
+                  "description": "Bundles embedded ffmpeg/ffprobe archive (libffmpeg.zip.so); OSV does not auto-index binary .zip.so interiors.",
+              },
+              {
+                  "type": "library",
+                  "name": "dtorrent_task_v2",
+                  "version": "patched-local",
+                  "licenses": [{"license": {"id": "BSD-3-Clause"}}],
+                  "description": "Vendored and patched locally in packages/third_party/dtorrent_task_v2.",
+              },
+          ]
+
+          seen_purls = {c.get("purl") for c in components if c.get("purl")}
+          for item in embedded:
+              if not item.get("purl") or item["purl"] not in seen_purls:
+                  components.append(item)
 
           sbom = {
-              "bomFormat": "NJ-SBOM-JSON",
-              "generatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              "components": (
-                  parse_pubspec_lock("packages/dm_core/pubspec.lock", "dm_core")
-                  + parse_pubspec_lock("app/pubspec.lock", "app")
-                  + gradle
-                  + [
-                      {"ecosystem": "EmbeddedNative", "scope": "android-apk", "name": "io.github.junkfood02.youtubedl-android:library", "version": "0.18.1", "license": "GPL-3.0", "notes": "Bundles embedded Python and yt-dlp"},
-                      {"ecosystem": "EmbeddedNative", "scope": "android-apk", "name": "io.github.junkfood02.youtubedl-android:ffmpeg", "version": "0.18.1", "license": "GPL-3.0", "notes": "Bundles embedded ffmpeg/ffprobe"},
-                      {"ecosystem": "Vendored", "scope": "dm_core", "name": "dtorrent_task_v2", "version": "patched-local", "license": "BSD-3-Clause"},
-                  ]
-              ),
+              "bomFormat": "CycloneDX",
+              "specVersion": "1.5",
+              "version": 1,
+              "metadata": {
+                  "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                  "component": {"type": "application", "name": "nj-downloader-manager"},
+              },
+              "components": components,
           }
-          with open("dist/nj-downloader-manager-sbom.json", "w", encoding="utf-8") as f:
+          with open("dist/nj-downloader-manager-sbom.cdx.json", "w", encoding="utf-8") as f:
               json.dump(sbom, f, indent=2)
-          print(f"SBOM components recorded: {len(sbom['components'])}")
+          print(f"CycloneDX SBOM generated: {len(pub_pkgs)} Dart Pub, {len(maven_pkgs)} Gradle Maven, {len(components)} total components")
           EOF
-      - name: Run OSV-Scanner on Dart lockfiles and extension
+      - name: Run pinned OSV-Scanner v2.8.1 (checksum verified) on Dart + Maven SBOM
         run: |
-          curl -sSL -o /tmp/osv-scanner https://github.com/google/osv-scanner/releases/latest/download/osv-scanner_linux_amd64
+          OSV_URL="https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64"
+          OSV_SHA256="57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f"
+          curl -sSL -o /tmp/osv-scanner "$OSV_URL"
+          echo "$OSV_SHA256  /tmp/osv-scanner" | sha256sum -c -
           chmod +x /tmp/osv-scanner
           /tmp/osv-scanner --version
           set +e
-          /tmp/osv-scanner scan --lockfile=packages/dm_core/pubspec.lock --lockfile=app/pubspec.lock --format=json > dist/osv-report.json
+          /tmp/osv-scanner scan \
+            --lockfile=packages/dm_core/pubspec.lock \
+            --lockfile=app/pubspec.lock \
+            --sbom=dist/nj-downloader-manager-sbom.cdx.json \
+            --format=json > dist/osv-report.json
           RC=$?
           set -e
           echo "OSV_EXIT_CODE=$RC"
@@ -111,30 +171,29 @@ jobs:
           import json
           with open("dist/osv-report.json", encoding="utf-8") as f:
               data = json.load(f)
-          results = data.get("results", [])
           vulns = []
-          for r in results:
+          for r in data.get("results", []):
+              src = r.get("source", {}).get("path", "")
               for pkg in r.get("packages", []):
+                  p = pkg.get("package", {})
                   for v in pkg.get("vulnerabilities", []):
-                      vulns.append((pkg.get("package", {}).get("name"), v.get("id"), v.get("summary", "")))
-          print(f"OSV Dart findings: {len(vulns)}")
-          for name, vid, summary in vulns:
-              print(f"  - {name}: {vid} {summary}")
+                      vulns.append((src, p.get("ecosystem"), p.get("name"), p.get("version"), v.get("id"), v.get("summary", "")))
+          print(f"OSV total findings (Dart Pub + Gradle Maven): {len(vulns)}")
+          for src, eco, name, ver, vid, summary in vulns:
+              print(f"  - [{eco}] {name}@{ver} ({vid}): {summary}")
           EOF
-          # Exit 0 = no vulns, 1 = vulns found (fail gate on vulns in Dart lockfiles).
           if [ "$RC" -ne 0 ]; then
             echo "OSV-Scanner reported vulnerabilities (exit $RC)" >&2
             exit "$RC"
           fi
-      - name: Run npm audit on extension
+      - name: Verify extension has zero runtime dependencies
         working-directory: extension
         run: |
-          # extension has zero runtime dependencies; verify package.json integrity
           node -e 'const p=require("./package.json"); const d=Object.keys(p.dependencies||{}); if(d.length){console.error("Unexpected runtime deps:",d); process.exit(1);} console.log("extension runtime dependencies: 0");'
       - uses: actions/upload-artifact@v4
         with:
           name: nj-downloader-manager-sbom
-          path: dist/nj-downloader-manager-sbom.json
+          path: dist/nj-downloader-manager-sbom.cdx.json
 
   app-macos:
     name: App (macOS)
@@ -356,8 +415,8 @@ jobs:
           echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:|application-label:)"
           echo "$BADGING" | grep -q "name='dev.dmapp.download_manager'"
           echo "$BADGING" | grep -q "arm64-v8a"
-          echo "$BADGING" | grep -q "versionCode='2006'"
-          echo "$BADGING" | grep -q "versionName='1.2.3'"
+          echo "$BADGING" | grep -q "versionCode='2007'"
+          echo "$BADGING" | grep -q "versionName='1.2.4'"
           python3 - "$APK" <<'EOF'
           import struct, sys, zipfile
           bad = []
