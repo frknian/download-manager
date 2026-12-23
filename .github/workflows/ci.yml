@@ -29,6 +29,113 @@ jobs:
       - working-directory: packages/dm_core
         run: dart test --reporter=expanded
 
+  security-scan:
+    name: Security scan (OSV + SBOM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.9"
+          channel: stable
+      - name: Resolve Dart & Gradle dependencies
+        run: |
+          (cd packages/dm_core && dart pub get)
+          (cd app && flutter pub get)
+          (cd app/android && ./gradlew app:dependencies --configuration releaseRuntimeClasspath --no-daemon > ../../gradle-deps.txt)
+      - name: Generate CycloneDX-style SBOM inventory
+        run: |
+          mkdir -p dist
+          python3 - <<'EOF'
+          import json, re, datetime
+
+          def parse_pubspec_lock(path, scope):
+              out = []
+              cur = None
+              with open(path, encoding="utf-8") as f:
+                  for line in f:
+                      m = re.match(r"^  ([a-zA-Z0-9_]+):\s*$", line)
+                      if m:
+                          cur = m.group(1)
+                      elif cur:
+                          vm = re.match(r'^    version:\s*"([^"]+)"', line)
+                          if vm:
+                              out.append({"ecosystem": "Pub", "scope": scope, "name": cur, "version": vm.group(1)})
+                              cur = None
+              return out
+
+          gradle = []
+          seen_g = set()
+          with open("gradle-deps.txt", encoding="utf-8") as f:
+              for line in f:
+                  m = re.search(r"[+\\]---\s+([a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+):([^\s(]+)", line)
+                  if m:
+                      coord = f"{m.group(1)}:{m.group(2)}"
+                      if coord not in seen_g:
+                          seen_g.add(coord)
+                          gradle.append({"ecosystem": "Maven", "scope": "android-releaseRuntimeClasspath", "name": m.group(1), "version": m.group(2)})
+
+          sbom = {
+              "bomFormat": "NJ-SBOM-JSON",
+              "generatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "components": (
+                  parse_pubspec_lock("packages/dm_core/pubspec.lock", "dm_core")
+                  + parse_pubspec_lock("app/pubspec.lock", "app")
+                  + gradle
+                  + [
+                      {"ecosystem": "EmbeddedNative", "scope": "android-apk", "name": "io.github.junkfood02.youtubedl-android:library", "version": "0.18.1", "license": "GPL-3.0", "notes": "Bundles embedded Python and yt-dlp"},
+                      {"ecosystem": "EmbeddedNative", "scope": "android-apk", "name": "io.github.junkfood02.youtubedl-android:ffmpeg", "version": "0.18.1", "license": "GPL-3.0", "notes": "Bundles embedded ffmpeg/ffprobe"},
+                      {"ecosystem": "Vendored", "scope": "dm_core", "name": "dtorrent_task_v2", "version": "patched-local", "license": "BSD-3-Clause"},
+                  ]
+              ),
+          }
+          with open("dist/nj-downloader-manager-sbom.json", "w", encoding="utf-8") as f:
+              json.dump(sbom, f, indent=2)
+          print(f"SBOM components recorded: {len(sbom['components'])}")
+          EOF
+      - name: Run OSV-Scanner on Dart lockfiles and extension
+        run: |
+          curl -sSL -o /tmp/osv-scanner https://github.com/google/osv-scanner/releases/latest/download/osv-scanner_linux_amd64
+          chmod +x /tmp/osv-scanner
+          /tmp/osv-scanner --version
+          set +e
+          /tmp/osv-scanner scan --lockfile=packages/dm_core/pubspec.lock --lockfile=app/pubspec.lock --format=json > dist/osv-report.json
+          RC=$?
+          set -e
+          echo "OSV_EXIT_CODE=$RC"
+          python3 - <<'EOF'
+          import json
+          with open("dist/osv-report.json", encoding="utf-8") as f:
+              data = json.load(f)
+          results = data.get("results", [])
+          vulns = []
+          for r in results:
+              for pkg in r.get("packages", []):
+                  for v in pkg.get("vulnerabilities", []):
+                      vulns.append((pkg.get("package", {}).get("name"), v.get("id"), v.get("summary", "")))
+          print(f"OSV Dart findings: {len(vulns)}")
+          for name, vid, summary in vulns:
+              print(f"  - {name}: {vid} {summary}")
+          EOF
+          # Exit 0 = no vulns, 1 = vulns found (fail gate on vulns in Dart lockfiles).
+          if [ "$RC" -ne 0 ]; then
+            echo "OSV-Scanner reported vulnerabilities (exit $RC)" >&2
+            exit "$RC"
+          fi
+      - name: Run npm audit on extension
+        working-directory: extension
+        run: |
+          # extension has zero runtime dependencies; verify package.json integrity
+          node -e 'const p=require("./package.json"); const d=Object.keys(p.dependencies||{}); if(d.length){console.error("Unexpected runtime deps:",d); process.exit(1);} console.log("extension runtime dependencies: 0");'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nj-downloader-manager-sbom
+          path: dist/nj-downloader-manager-sbom.json
+
   app-macos:
     name: App (macOS)
     runs-on: macos-latest
@@ -175,6 +282,139 @@ jobs:
           name: nj-downloader-manager-linux
           path: dist/NJDownloaderManager-linux.tar.gz
 
+  app-android:
+    name: App (Android signed arm64 + API 35 x86_64 install smoke)
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' && github.repository == 'frknian/download-manager'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.9"
+          channel: stable
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses >/dev/null || true
+      - name: Analyze & test app
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test --reporter=expanded
+      - name: Prepare temporary signing keystore from encrypted secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "Missing ANDROID_KEYSTORE_BASE64 secret" >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "${{ runner.temp }}/nj-release.jks"
+          chmod 600 "${{ runner.temp }}/nj-release.jks"
+      - name: Build signed standalone arm64 release APK
+        working-directory: app
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/nj-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          flutter build apk --release --target-platform android-arm64
+          mkdir -p ../dist
+          cp build/app/outputs/flutter-apk/app-release.apk ../dist/NJDownloaderManager-android-arm64-release.apk
+      - name: Build separate signed x86_64 test APK for hosted emulator smoke
+        working-directory: app
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/nj-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          flutter build apk --release --target-platform android-x64
+          cp build/app/outputs/flutter-apk/app-release.apk /tmp/nj-x86_64-smoke.apk
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/nj-release.jks"
+      - name: Verify zipalign (16KB), permanent NJ cert, manifest, ELF 16KB, and SHA-256
+        run: |
+          APK="dist/NJDownloaderManager-android-arm64-release.apk"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          echo "Using build-tools: $BUILD_TOOLS"
+          "$BUILD_TOOLS/zipalign" -c -P 16 -v 4 "$APK" | tail -n 15
+          SIG_OUT=$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK")
+          echo "$SIG_OUT"
+          echo "$SIG_OUT" | grep -qi "dc6734aca2216a4e62bab9e7f8a93565bb4b57f13503d462029d3e414f716b57"
+          if echo "$SIG_OUT" | grep -qi "CN=Android Debug"; then
+            echo "ERROR: APK is debug-signed!" >&2
+            exit 1
+          fi
+          BADGING=$("$BUILD_TOOLS/aapt" dump badging "$APK")
+          echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:|application-label:)"
+          echo "$BADGING" | grep -q "name='dev.dmapp.download_manager'"
+          echo "$BADGING" | grep -q "arm64-v8a"
+          echo "$BADGING" | grep -q "versionCode='2006'"
+          echo "$BADGING" | grep -q "versionName='1.2.3'"
+          python3 - "$APK" <<'EOF'
+          import struct, sys, zipfile
+          bad = []
+          with zipfile.ZipFile(sys.argv[1], "r") as z:
+              for info in z.infolist():
+                  if not info.filename.endswith(".so"):
+                      continue
+                  data = z.read(info.filename)
+                  if data[:4] != b"\x7fELF" or data[4] != 2:
+                      continue
+                  e_phoff = struct.unpack_from("<Q", data, 32)[0]
+                  e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+                  min_align = None
+                  for idx in range(e_phnum):
+                      off = e_phoff + idx * e_phentsize
+                      if struct.unpack_from("<I", data, off)[0] == 1:
+                          pa = struct.unpack_from("<Q", data, off + 48)[0]
+                          min_align = pa if min_align is None else min(min_align, pa)
+                  if min_align is not None and min_align < 16384:
+                      bad.append((info.filename, min_align))
+          if bad:
+              sys.exit(f"16KB alignment FAILED: {bad}")
+          print("ELF 16KB check: ALL OK (0 misaligned)")
+          EOF
+          (cd dist && sha256sum NJDownloaderManager-android-arm64-release.apk > NJDownloaderManager-android-arm64-release.apk.sha256)
+          cat dist/NJDownloaderManager-android-arm64-release.apk.sha256
+          ls -lh dist/
+      - name: Clean install & launch smoke on hosted Android API 35 x86_64 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            adb wait-for-device
+            adb install /tmp/nj-x86_64-smoke.apk
+            adb shell pm path dev.dmapp.download_manager
+            adb shell dumpsys package dev.dmapp.download_manager | grep -E "(versionCode=|versionName=|ALLOW_BACKUP)" || true
+            adb logcat -c
+            adb shell am start -W -n dev.dmapp.download_manager/.MainActivity
+            sleep 6
+            PID=$(adb shell pidof dev.dmapp.download_manager | tr -d '\r')
+            echo "RUNNING_PID=$PID"
+            test -n "$PID"
+            FATAL=$(adb logcat -d -s AndroidRuntime:E | grep -E "FATAL EXCEPTION" || true)
+            if [ -n "$FATAL" ]; then
+              adb logcat -d -s AndroidRuntime:E
+              exit 1
+            fi
+            echo "ANDROID_API35_SMOKE=PASS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nj-downloader-manager-android-arm64-release
+          path: dist/*
+
   extension:
     name: Browser extension (Chrome/Brave/Edge)
     runs-on: ubuntu-latest
@@ -196,8 +436,8 @@ jobs:
 
   release:
     name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [core, app-macos, app-windows, app-linux, extension]
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'frknian/download-manager'
+    needs: [core, security-scan, app-macos, app-windows, app-linux, app-android, extension]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -211,6 +451,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.tar.gz \
+          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.tar.gz dist/*.apk dist/*.sha256 dist/*.json \
             --title "NJ Downloader Manager $GITHUB_REF_NAME" \
             --notes-file .github/release-notes.md

@@ -1,7 +1,7 @@
 name: download_manager
 description: "NJ Downloader Manager — segmented, resumable desktop & mobile download manager."
 publish_to: 'none'
-version: 1.2.2+2005
+version: 1.2.3+2006
 
 environment:
   sdk: ^3.13.7
