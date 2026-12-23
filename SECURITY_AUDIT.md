@@ -84,7 +84,30 @@ Published artifact checked: `NJDownloaderManager-android-arm64-debug-signed.apk`
   - ELF 16KB alignment check: ALL 12 ELF `.so` libs (`arm64-v8a` & `x86_64`) aligned to `16384` or `65536`; **0 misaligned**.
   - Clean install & launch smoke (`.github/scripts/android-smoke.sh` on GitHub-hosted Android API 35 `x86_64` emulator using separate `x86_64` test build from the same commit): `adb install` → `Success`, `versionCode=2008`, `versionName=1.2.5`, `am start -W` → `Status: ok` (`LaunchState: COLD`, `TotalTime: 2185`), **`RUNNING_PID=2127`**, **`ANDROID_API35_SMOKE=PASS`**.
   - Note: earlier `v1.2.5` run `51426330562` job `158907502530` failed solely due to `reactivecircus/android-emulator-runner@v2` running each line in a separate `sh -c` subshell (dropping `PID`). Fixed in `90aec75` via single-file `.github/scripts/android-smoke.sh`.
-- **PUBLISHED RELEASE:** `https://github.com/frknian/download-manager/releases/tag/v1.2.5` (7 assets, created without `--clobber`; older tags `v1.0.0`–`v1.2.4` preserved).
+- **PUBLISHED RELEASE (`v1.2.5`, preserved):** `https://github.com/frknian/download-manager/releases/tag/v1.2.5` (7 assets; older tags `v1.0.0`–`v1.2.5` preserved).
+
+---
+
+## 6. `v1.3.0` (`NEJDownloader`, `1.3.0+2009`, commit `bccce3f`) Verification Addendum
+
+- **Date:** 2026-12-24
+- **Changes audited:**
+  - Rebranded user-facing identity to **NEJDownloader** with new crimson `#D92335` **NEJ** + downward white download arrow vector/adaptive icons (existing bundle/package IDs, data paths, GitHub slug `frknian/download-manager`, and permanent RSA 4096 signing key `dc6734ac...` preserved).
+  - Removed Instagram Stories tab and unused story code (`story_page.dart`); legacy `settings.json` keys migrate without error.
+  - Added pure white (`#FFFFFF`) / pure black (`#000000`) / System theme modes (`AppThemeMode`).
+  - Added local zero-dependency `AdBlocker` (`packages/dm_core/lib/src/adblock.dart`) with first-party & Google Search protection, global toggle, and per-site exceptions.
+  - Added `media_detect.dart` (`parseHlsManifest`, `parseDashManifest`, `inspectMediaCandidate` via `openUrlFollowingRedirects`, `dedupeAndSortMedia`) with safe rejection of DRM-protected manifests (`SAMPLE-AES`, Widevine, PlayReady, `ContentProtection`).
+  - Zero new pub or npm dependencies added.
+- **VERIFIED (Local):**
+  - `packages/dm_core`: `dart analyze` clean, **163/163** tests passed.
+  - `app`: `flutter analyze` clean, **37/37** tests passed.
+  - `extension`: `npm test` **11/11** passed (`0` runtime dependencies).
+  - Local macOS universal (`x86_64 arm64`) release (`49M`, zip `20,687,310` B, SHA-256 `972d2928b3657737e86eaca343c301651c003537bff37d9fe36e18fd933b601c`), `codesign --verify --deep --strict` OK, loopback `GET /status` → `HTTP 401`, idle RSS RAM `154,768 KB` (~151 MB). Installed at `/Applications/download_manager.app` (`1.3.0`, `2009`, `NEJDownloader`, `dev.dmapp.downloadManager`); old `1.2.5` app + regenerable build/temp folders (~1.77 GB total) moved reversibly to `~/.Trash/`.
+- **VERIFIED (CI — `v1.3.0`, run `51440916764`, ALL 10/10 jobs green after rerun of flaky Windows file-handle test):**
+  - `Security scan`: CycloneDX 1.5 SBOM (`111` Dart Pub, `84` Gradle Maven, `196` components), pinned `OSV-Scanner v2.8.1`: **`OSV_EXIT_CODE=0`, `0` findings**, extension runtime deps **`0`**.
+  - `App (Android)`: `dev.dmapp.download_manager`, `versionCode='2009'`, `versionName='1.3.0'`, `application-label:'NEJDownloader'`, cert `dc6734aca2216a4e62bab9e7f8a93565bb4b57f13503d462029d3e414f716b57`, `zipalign -c -P 16 -v 4` OK, `ELF 16KB check: ALL OK (0 misaligned)`, SHA-256 **`0f67da38a10992284f671b355ee2588bbb39edabd6f8cff0dd31a920d5eb12bc`**, hosted API 35 `x86_64` emulator smoke **`RUNNING_PID=2071` / `ANDROID_API35_SMOKE=PASS`**.
+  - `App (macOS)`, `App (Windows)`, `App (Linux)`, `Browser extension`, `Core tests (ubuntu/macos/windows)`, `Publish release`: **ALL SUCCESS**.
+- **PUBLISHED RELEASE:** `https://github.com/frknian/download-manager/releases/tag/v1.3.0` (7/7 assets verified `HTTP 200` and exact byte sizes).
 - **NOT VERIFIED / PENDING:**
   - **Physical Galaxy S25 install & runtime test:** Not performed; S25 install outcome remains **unconfirmed**.
   - **Embedded binary `.zip.so` interiors (`libpython.zip.so`, `libffmpeg.zip.so`):** Non-ELF zip archives extracted at runtime by GPL-3.0 `youtubedl-android:0.18.1`; **not** auto-indexed by OSV-Scanner.
