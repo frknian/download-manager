@@ -164,32 +164,7 @@ jobs:
           arch: x86_64
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: |
-            adb wait-for-device
-            adb install /tmp/nj-x86_64-smoke.apk
-            adb shell pm path dev.dmapp.download_manager
-            adb shell dumpsys package dev.dmapp.download_manager | grep -E "(versionCode=|versionName=|ALLOW_BACKUP)" || true
-            adb logcat -c
-            adb shell am start -W -n dev.dmapp.download_manager/.MainActivity
-            sleep 6
-            PID=$(adb shell pidof dev.dmapp.download_manager | tr -d '\r' || true)
-            echo "RUNNING_PID=$PID"
-            if [ -z "$PID" ]; then
-              echo "=== PROCESS NOT RUNNING: DUMPING DIAGNOSTICS ==="
-              adb shell dumpsys activity processes | grep -A 5 -i "dmapp" || true
-              adb shell ps -A | grep -i "dmapp" || true
-              echo "=== LOGCAT (AndroidRuntime / flutter / System.err / DEBUG / ActivityManager / Process / libc) ==="
-              adb logcat -d -v time -s AndroidRuntime:E flutter:V System.err:W DEBUG:F ActivityManager:I Process:I libc:F || true
-              echo "=== LOGCAT TAIL (last 120 lines) ==="
-              adb logcat -d -v time -t 120 || true
-              exit 1
-            fi
-            FATAL=$(adb logcat -d -s AndroidRuntime:E | grep -E "FATAL EXCEPTION" || true)
-            if [ -n "$FATAL" ]; then
-              adb logcat -d -s AndroidRuntime:E
-              exit 1
-            fi
-            echo "ANDROID_API35_SMOKE=PASS"
+          script: bash .github/scripts/android-smoke.sh /tmp/nj-x86_64-smoke.apk
 
       - uses: actions/upload-artifact@v4
         with:
