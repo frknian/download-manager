@@ -64,11 +64,20 @@ Published artifact checked: `NJDownloaderManager-android-arm64-debug-signed.apk`
   - Local vs CI `v1.2.1` debug cert mismatch confirmed via `keytool`.
   - macOS FileVault status confirmed: `FileVault is On.`
   - `v1.2.1` APK SHA-256, ZIP CRC, ELF 16KB alignment (0 misaligned ELF `.so` libs).
-- **IN PROGRESS (CI — do NOT treat as verified until green):**
-  - Android signed build (`51415441852`, `upload_to_release=false` — note: built from `c8edaba` before `+2005` bump).
-  - Desktop/extension `v1.2.2` (`51415024220` — two `macos-latest` jobs queued).
+- **VERIFIED (CI — `android-apk.yml`, run `51417096903`, `upload_to_release=false`):**
+  - Artifact: `NJDownloaderManager-android-arm64-release.apk` (`154M`, standalone, no split)
+  - SHA-256: `c58dac840c1398b7b9933218cc03d003478e65d07fb0fb94a596174332399091`
+  - `aapt dump badging`: `package='dev.dmapp.download_manager'`, `versionCode='2005'`, `versionName='1.2.2'`, `sdkVersion='24'`, `targetSdkVersion='36'`, `application-label='NJ Downloader Manager'`, `native-code='arm64-v8a' 'armeabi-v7a' 'x86_64'`
+  - `apksigner verify`: Verifies (v2 scheme `true`, `CN=NJ Downloader Manager, O=Devbyfrkan, C=TR`, RSA 4096-bit, cert SHA-256 `dc6734aca2216a4e62bab9e7f8a93565bb4b57f13503d462029d3e414f716b57`)
+  - `zipalign -c -P 16 -v 4`: PASSED
+  - ELF 16KB alignment check: ALL 12 ELF `.so` libs (`arm64-v8a` & `x86_64`) aligned to `16384` or `65536`; **0 misaligned**.
+  - Temp keystore deleted in `if: always()` cleanup step.
+  - **Public release upload intentionally held** (`upload_to_release=false`, `--clobber` removed) until `v1.2.2` desktop CI completes and user confirms release promotion.
+- **IN PROGRESS (CI — `v1.2.2` desktop/extension, run `51415024220`):**
+  - Passed (5/7): `App (Windows)`, `App (Linux)`, `Core tests (windows-latest)`, `Core tests (ubuntu-latest)`, `Browser extension (Chrome/Brave/Edge)`.
+  - Pending/Queue-cancelled: `App (macOS)` queued, `Core tests (macos-latest)` cancelled by GitHub macOS runner pool congestion (no code failure).
 - **NOT VERIFIED / PENDING:**
-  - **OSV / Gradle transitive CVE / SBOM scan:** Not yet executed on CI or locally (planned before final public APK upload).
+  - **OSV / Gradle transitive CVE / SBOM automated scan:** Not yet executed on CI or locally.
   - **Android hosted install/launch smoke:** Not yet executed on a hosted emulator/runner.
   - **Physical Galaxy S25 install & runtime test:** Not performed; S25 install outcome remains **unconfirmed**.
   - **Standalone encrypted offline backup of `recovery.txt`:** Recommended user follow-up (currently protected by `0600` + FileVault full-disk encryption only).

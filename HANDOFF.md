@@ -50,5 +50,15 @@
 - Not tested in this run: Physical Android Galaxy S25 runtime testing, Windows/Linux live GUI interaction.
 - Note on future permanent signing: No Android release keystore secret exists in GitHub repo secrets. Adding a permanent release keystore requires user approval & secrets setup (`KEYSTORE_BASE64`, passwords, alias); note that switching from debug key to release key causes signature mismatch on existing installs.
 
+## Security Audit & v1.2.2 Status (2026-12-23)
+- See `SECURITY_AUDIT.md` for full threat model, findings, fixes, and limitations.
+- Verified local vs CI `v1.2.1` debug cert mismatch (`39:40:67:...` vs `48:10:EA:...`) explaining S25 `"Uygulama yüklenmedi"` (hypothesis pending device `adb logcat`).
+- Permanent NJ release keystore created (user-approved) outside repo (`~/.config/nj-downloader-signing/`, `0700`/`0600`, FileVault On; note: move `recovery.txt` to password manager/encrypted backup). Public cert SHA-256: `dc6734aca2216a4e62bab9e7f8a93565bb4b57f13503d462029d3e414f716b57`.
+- Verified `1.2.2+2005` permanently signed standalone APK artifact (CI run `51417096903`, `upload_to_release=false`):
+  - SHA-256: `c58dac840c1398b7b9933218cc03d003478e65d07fb0fb94a596174332399091` (`154M`, `versionCode=2005`, `versionName=1.2.2`, `minSdk=24`, `targetSdk=36`)
+  - Passed `zipalign -c -P 16 -v 4`, `apksigner verify` (v2, permanent NJ cert), `aapt dump badging`, and ELF 16KB check (0 misaligned).
+- `v1.2.2` desktop CI (`51415024220`): 5/7 green; `macos-latest` runner pool queued/cancelled. Public `v1.2.2` release not yet created; APK upload held pending gate confirmation.
+- **Not verified:** Physical Galaxy S25 install/runtime, hosted Android emulator smoke, OSV/Gradle CVE/SBOM scan.
+
 ## Next Single Step
-Optionally configure a permanent Android release signing keystore in GitHub Secrets for Play/upgrade-compatible APKs, and verify `v1.2.1` on physical Galaxy S25 when convenient.
+Once GitHub `macos-latest` queue clears, rerun cancelled macOS jobs on `51415024220`, verify `v1.2.2` release creation, optionally run OSV/SBOM + hosted Android install smoke, and upload the verified `c58dac84...` APK (without `--clobber`).
