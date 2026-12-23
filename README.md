@@ -12,7 +12,7 @@
 
 ## Quick Install
 
-Download the latest release from [GitHub Releases](https://github.com/frknian/indirme-yoneticisi/releases/latest).
+Download the latest release from [GitHub Releases](https://github.com/frknian/download-manager/releases/latest).
 
 | Platform | File |
 |---|---|

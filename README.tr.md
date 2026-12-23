@@ -10,7 +10,7 @@ Parçalı, duraklatılabilir ve çökmeden kurtulabilen; torrent, video/ses, And
 
 ## İndirme
 
-[Son sürüm sayfasından](https://github.com/frknian/indirme-yoneticisi/releases/latest) uygun paketi indirin:
+[Son sürüm sayfasından](https://github.com/frknian/download-manager/releases/latest) uygun paketi indirin:
 
 - macOS: `NJDownloaderManager-macos.zip`
 - Windows 10/11 (64 bit): `NJDownloaderManager-windows.zip`
