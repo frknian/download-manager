@@ -19,9 +19,10 @@ Download the latest release from [GitHub Releases](https://github.com/frknian/do
 | macOS | `NJDownloaderManager-macos.zip` |
 | Windows 10 / 11 (64-bit) | `NJDownloaderManager-windows.zip` |
 | Linux (x64) | `NJDownloaderManager-linux.tar.gz` |
+| Android arm64 (**test/sideload, debug-signed**) | `NJDownloaderManager-android-arm64-debug-signed.apk` (+ `.sha256`) |
 | Chrome / Brave / Edge Extension (MV3) | `NJDownloaderManager-extension.zip` |
 
-Desktop builds are unsigned:
+Desktop builds are unsigned, and the Android APK is currently **debug-signed** for testing/sideloading (built on GitHub Actions with `Flutter 3.47.9`, verified via `apksigner` and `aapt`, **not** yet tested on a physical Android device; future updates signed with a permanent release key will require reinstalling):
 - **macOS:** Move `download_manager.app` to `/Applications`, open it, and if Gatekeeper prompts, approve under **System Settings > Privacy & Security > Open Anyway**.
 - **Windows:** Extract the full ZIP folder first (do not run from inside the ZIP), run `download_manager.exe`, and click **More info > Run anyway** if SmartScreen prompts.
 - **Linux:** Extract `NJDownloaderManager-linux.tar.gz` and run `./NJDownloaderManager/download_manager`.

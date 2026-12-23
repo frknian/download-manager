@@ -34,9 +34,21 @@
   - `.github/release-notes.md`, `README.md` (English), `README.tr.md` (Turkish summary), `HANDOFF.md`, `DECISIONS.md`
 
 ## Verified vs Unverified
-- Verified locally: `dm_core` analyze & tests (145/145), `extension` tests (11/11), Instagram public story negative feasibility check, logo visual inspection (1024px & 48px).
-- Pending verification in this run: `app` Flutter tests, macOS release build + smoke test, GitHub Actions CI matrix (macOS/Windows/Linux/extension), `v1.2.0` release assets.
-- Not locally testable: Physical Android S25 / APK build (no Android SDK/NDK installed), Windows & Linux native GUI smoke (built in CI).
+- Verified on GitHub Actions `v1.2.1` (run `51405110560`, all 8/8 green with pinned `Flutter 3.47.9`):
+  - `Core tests (macos-latest, windows-latest, ubuntu-latest)`
+  - `App (macOS)` (analyze + test + build + codesign + smoke)
+  - `App (Windows)` (analyze + test + build + VC++ bundle + DLL check + smoke)
+  - `App (Linux)` (analyze + build + package)
+  - `Browser extension (Chrome/Brave/Edge)` (`npm test` + package)
+  - `Publish release` → `https://github.com/frknian/download-manager/releases/tag/v1.2.1`
+- Verified Android arm64 APK (manual workflow `android-apk.yml`, run `51411140534`, GitHub-hosted `ubuntu-latest`, **no local SDK/NDK installed**):
+  - `NJDownloaderManager-android-arm64-debug-signed.apk` (`64,310,110` bytes, `HTTP 200` public download verified)
+  - `SHA-256`: `757b702f71387e6ad5420f053aa1e2d4ada9a4d56b64dd11f10d9931c75af703`
+  - `apksigner verify`: Verifies (v2 scheme `true`, signer `CN=Android Debug` — **test/sideload only**)
+  - `aapt dump badging`: `package='dev.dmapp.download_manager'`, `versionCode='2004'`, `versionName='1.2.1'`, `minSdk='24'`, `targetSdk='36'`, `native-code='arm64-v8a'`, label `'NJ Downloader Manager'`
+  - License: GPL-3.0 (`youtubedl-android:0.18.1` bundled; source code is public)
+- Not tested in this run: Physical Android Galaxy S25 runtime testing, Windows/Linux live GUI interaction.
+- Note on future permanent signing: No Android release keystore secret exists in GitHub repo secrets. Adding a permanent release keystore requires user approval & secrets setup (`KEYSTORE_BASE64`, passwords, alias); note that switching from debug key to release key causes signature mismatch on existing installs.
 
 ## Next Single Step
-Finish `app` test suite, run macOS release build + smoke test, commit/push `main` and `v1.2.0`, and verify the GitHub Actions release assets.
+Optionally configure a permanent Android release signing keystore in GitHub Secrets for Play/upgrade-compatible APKs, and verify `v1.2.1` on physical Galaxy S25 when convenient.

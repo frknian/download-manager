@@ -15,6 +15,7 @@ Parçalı, duraklatılabilir ve çökmeden kurtulabilen; torrent, video/ses, And
 - macOS: `NJDownloaderManager-macos.zip`
 - Windows 10/11 (64 bit): `NJDownloaderManager-windows.zip`
 - Linux (x64): `NJDownloaderManager-linux.tar.gz`
+- Android arm64 (**test/sideload, debug-imzalı**): `NJDownloaderManager-android-arm64-debug-signed.apk` (+ `.sha256`) — GitHub Actions üzerinde `Flutter 3.47.9` ile derlenip `apksigner` ve `aapt` ile doğrulandı; fiziksel cihazda henüz test edilmedi. İleride kalıcı imza anahtarıyla yayınlanırsa güncelleme yerine yeniden kurulum gerekir.
 - Chrome / Brave / Edge eklentisi (MV3): `NJDownloaderManager-extension.zip`
 
 ## Öne Çıkanlar
